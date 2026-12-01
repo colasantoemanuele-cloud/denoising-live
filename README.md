@@ -12,9 +12,9 @@ WinWCP resta lo strumento di analisi.
 > **Ogni passo spiegato, e cosa fare se qualcosa va storto: [GUIDA_COMPLETA.md](GUIDA_COMPLETA.md)**
 > (anche in `GUIDA_COMPLETA.txt` per il Blocco note di Windows XP).
 
-> **Attenzione: il programma NON è ancora stato provato con il Digidata vero.** È validato in
-> simulazione (§ 11), con una DLL finta e con Python 3.4 a 32 bit; la prima prova con la scheda
-> è quella descritta nelle guide.
+> **Il programma è stato avviato una volta in laboratorio con il Digidata vero e funziona, ma la
+> prova completa (diagnostica, apertura dei file in WinWCP) è ancora da fare**: è quella descritta
+> nelle guide. È validato in simulazione (§ 11), con una DLL finta e con Python 3.4 a 32 bit.
 
 Due modalità, stesso codice:
 
@@ -676,6 +676,9 @@ violazione, minimo richiesto 3.3**. Tutta la suite di test gira in Docker su
 ---
 
 ## 7. Cosa resta da verificare sull'hardware vero
+
+Il programma è stato avviato una volta in laboratorio con il Digidata vero e funziona; la prova
+completa (diagnostica, apertura dei file in WinWCP) è ancora da fare.
 
 1. **Rumore del setup attuale.** I file di prova (2007–2008) hanno rumore forte a 25–50 Hz che
    con l'LPF-8 a 15 Hz (8 poli Bessel: −14 dB a 30 Hz, −23 dB a 37,4 Hz, −40 dB a 50 Hz

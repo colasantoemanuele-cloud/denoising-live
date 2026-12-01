@@ -4,12 +4,13 @@ GUIDA COMPLETA: INSTALLARE E PROVARE DENOISING_LIVE
 La versione in una pagina e' [GUIDA_RAPIDA.md](GUIDA_RAPIDA.md)
 (GUIDA_RAPIDA.txt): di solito basta quella. Questa guida spiega, passo per
 passo, come portare denoising_live sul PC del laboratorio (Windows XP, senza
-rete) e fare la prima prova con il Digidata 1322A.
+rete) e fare la prova completa con il Digidata 1322A.
 
-Importante: il programma non e' mai stato provato con il Digidata vero. Questa
-e' la prima prova. Non serve che tutto funzioni: serve che tu segua i passi e
-riporti quello che succede (parte D). Se un passo non va, fermati, segna il
-messaggio, fai una foto e passa alla parte D.
+Importante: il programma e' stato avviato una volta in laboratorio con il
+Digidata vero e funziona, ma la prova completa (diagnostica, apertura dei file
+in WinWCP) e' ancora da fare. Non serve che tutto funzioni: serve che tu segua
+i passi e riporti quello che succede (parte D). Se un passo non va, fermati,
+segna il messaggio, fai una foto e passa alla parte D.
 
 Cosa serve:
 
@@ -219,6 +220,8 @@ B9. Anteprima. Premi Avvia anteprima.
   il valore e premi Applica) finche' la lettura coincide; poi controlla un
   secondo valore, per esempio +50 mV. Vale per lo schermo e per il file _filt;
   il file _raw non cambia mai.
+- Regola l'offset prima di iniziare a registrare: cambiarlo durante la
+  registrazione lascia un gradino nel file filtrato.
 - Se lo scarto resta uguale al secondo valore basta l'offset; se cresce col
   valore e' un problema di guadagno (impostazione dell'LPF-8 o della scala):
   non correggerlo, segnalamelo.

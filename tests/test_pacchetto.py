@@ -299,7 +299,8 @@ def test_guida_completa_coincide_con_script_e_finestra():
               "config.ini aggiornato: ora il programma usa l'ingresso AI4", "Copia sulla chiavetta la cartella",
               "GUIDA_RAPIDA.md"):
         assert c in guida, c
-    assert "non è mai stato provato con il Digidata vero" in guida
+    assert "avviato una volta in laboratorio con il Digidata vero" in guida
+    assert "è ancora da" in guida and "mai stato provato" not in guida
     # ripiego a mano con il Blocco note, B0 prima di B1, B7b prima di B8
     for c in ("canale_ingresso = 4", "**File → Salva**", "**B0.", "**B7b.", "**A3b."):
         assert c in guida, c
@@ -311,7 +312,7 @@ def test_readme_rimanda_alle_guide():
     prima = [x for x in r.splitlines() if x.strip()][1]
     assert prima.startswith("> **Sei in laboratorio? Leggi solo questa: [GUIDA_RAPIDA.md](GUIDA_RAPIDA.md)**"), prima
     assert "GUIDA_COMPLETA.md" in r.split("\n## ")[0] and "GUIDA_LABORATORIO" not in r
-    assert "NON è ancora stato provato con il Digidata vero" in r
+    assert "avviato una volta in laboratorio con il Digidata vero" in r
 
 
 # ---------------------------------------------------------------- prova vera con Wine

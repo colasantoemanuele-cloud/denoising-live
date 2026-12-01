@@ -1,6 +1,6 @@
-# Guida rapida: prima prova di denoising_live in laboratorio
+# Guida rapida: denoising_live in laboratorio
 
-Il programma non è mai stato provato con il Digidata vero: questa è la prima prova.
+Avviato una volta col Digidata vero: funziona. Prova completa (diagnostica, file in WinWCP) da fare.
 Fai i passi in ordine; dopo ogni passo controlla la scritta indicata.
 Alla fine di ogni passo la finestra nera resta aperta: leggi la scritta, poi chiudila.
 
@@ -27,7 +27,7 @@ Alla fine di ogni passo la finestra nera resta aperta: leggi la scritta, poi chi
 9. Doppio clic sull'icona **denoising_live (Digidata)**, poi premi **Avvia anteprima**:
    nel grafico si muove il segnale.
    Con l'elettrometro a 0 mV regola **Offset (mV)** finché la lettura coincide; poi prova +50 mV:
-   se lo scarto resta uguale basta l'offset; se cresce è il guadagno: scrivimi.
+   se lo scarto resta uguale basta l'offset; se cresce è il guadagno: scrivimi. Regolalo prima di registrare: farlo durante lascia un gradino nel filtrato.
 10. Premi **Avvia registrazione**. Dopo 2 minuti scrivi `prova` nella casella
     **Marker** e premi Invio. A 4 minuti premi **Ferma** e conferma. Fai una foto
     dello schermo, poi chiudi il programma.

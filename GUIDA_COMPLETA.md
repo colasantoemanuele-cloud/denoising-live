@@ -22,7 +22,7 @@ non vengono toccati.**
 
 **Le finestre nere non si chiudono da sole**: alla fine di ogni script (anche dopo un
 errore) la finestra resta aperta; leggi la scritta, fai una foto se serve, poi chiudila.
-La prima riga dice la versione, per esempio `denoising_live versione 2026-11-25`: deve
+La prima riga dice la versione, per esempio `denoising_live versione 2026-12-01`: deve
 leggersi nelle foto.
 
 ---
@@ -185,6 +185,14 @@ scegliere l'ingresso: lo decide la riga `canale_ingresso` di `C:\denoising_live\
   il ripiego a mano in B7b.
 * (facoltativo) Se sai a quanto è impostato il filtro LPF-8, scrivi quel valore nella
   casella **Taglio LPF-8 (Hz)** e premi **Applica** accanto.
+* **Filtro ON/OFF a schermo**: pulsante **Filtro: ON** in alto (o tasto **F2**). Con OFF si
+  vede solo il grezzo; il filtro continua a lavorare e si salvano sempre entrambi i file. Per
+  mostrare la differenza con la stessa scala: riquadro **Grafico**, **Scala Y fissa**.
+* **Offset (mV)** (in alto): con l'elettrometro a 0 mV, regola le frecce (o scrivi il valore e
+  premi **Applica**) finché la lettura coincide; poi controlla un secondo valore, per esempio
+  +50 mV. Vale per lo schermo e per il file `_filt`; il file `_raw` non cambia mai.
+* **Se lo scarto resta uguale** al secondo valore basta l'offset; **se cresce col valore** è un
+  problema di guadagno (impostazione dell'LPF-8 o della scala): non correggerlo, segnalamelo.
 * Se il grafico è lento o a scatti: nel riquadro **Grafico**, **Aggiornamento (Hz)**,
   scegli **2**.
 

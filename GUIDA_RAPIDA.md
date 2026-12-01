@@ -26,6 +26,8 @@ Alla fine di ogni passo la finestra nera resta aperta: leggi la scritta, poi chi
    Alla fine deve dire `ESITO: nessun errore`.
 9. Doppio clic sull'icona **denoising_live (Digidata)**, poi premi **Avvia anteprima**:
    nel grafico si muove il segnale.
+   Con l'elettrometro a 0 mV regola **Offset (mV)** finché la lettura coincide; poi prova +50 mV:
+   se lo scarto resta uguale basta l'offset; se cresce è il guadagno: scrivimi.
 10. Premi **Avvia registrazione**. Dopo 2 minuti scrivi `prova` nella casella
     **Marker** e premi Invio. A 4 minuti premi **Ferma** e conferma. Fai una foto
     dello schermo, poi chiudi il programma.

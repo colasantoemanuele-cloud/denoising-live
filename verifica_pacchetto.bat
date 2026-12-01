@@ -12,7 +12,7 @@ rem  dentro cmd /k (lo fanno gli script che lo chiamano).
 rem  Regole di scrittura: vedi installa.bat (niente blocchi con variabili,
 rem  percorsi tra virgolette, niente %X:...% su variabili non definite).
 rem =====================================================================
-echo denoising_live versione 2026-11-25
+echo denoising_live versione 2026-12-01
 setlocal
 cd /d "%~dp0"
 set "MODO=%~1"
@@ -48,19 +48,20 @@ call :file "avvia.bat" 1405
 call :file "avvia_simulazione.bat" 372
 call :file "diagnostica.bat" 2415
 call :file "raccogli_risultati.bat" 6211
-call :file "README.md" 68416
-call :file "GUIDA_RAPIDA.txt" 2496
-call :file "GUIDA_COMPLETA.txt" 17957
+call :file "README.md" 69809
+call :file "GUIDA_RAPIDA.txt" 2674
+call :file "GUIDA_COMPLETA.txt" 18672
 call :file "config.ini" ""
 call :file "dlive\__init__.py" 0
-call :file "dlive\acquisizione.py" 22314
+call :file "dlive\acquisizione.py" 24716
 call :file "dlive\compat.py" 1871
-call :file "dlive\config.py" 16632
+call :file "dlive\config.py" 17156
 call :file "dlive\filters.py" 17791
-call :file "dlive\gui.py" 56157
+call :file "dlive\gui.py" 62634
 call :file "dlive\lpf8.py" 6192
+call :file "dlive\offset.py" 2234
 call :file "dlive\pacchetto.py" 5130
-call :file "dlive\recorder.py" 11777
+call :file "dlive\recorder.py" 12792
 call :file "dlive\registro.py" 1468
 call :file "dlive\rilevamento.py" 20691
 call :file "dlive\scala.py" 7613

@@ -20,6 +20,7 @@ import queue
 
 from . import compat
 from . import filters
+from . import offset
 from . import registro
 from . import sysinfo
 from .devices.base import ErroreDispositivo
@@ -104,7 +105,8 @@ class Sessione(object):
 
     def __init__(self, dispositivo, par_filtro, cfg_salvataggio, lpf8_taglio=15.0,
                  lpf8_guadagno=1.0, soglia_saturazione=32700, soglia_picchi_unita=500.0,
-                 durata_max_picco_s=0.05, intervallo_scrittura=1.0, spazio_minimo_mb=200):
+                 durata_max_picco_s=0.05, intervallo_scrittura=1.0, spazio_minimo_mb=200,
+                 offset_mv=0.0):
         self.dev = dispositivo
         self.par = par_filtro
         self.cfg = dict(cfg_salvataggio)  # cartella, fs_salvataggio, durata_record_s
@@ -115,6 +117,10 @@ class Sessione(object):
         self.durata_max_picco_s = float(durata_max_picco_s)
         self.intervallo_scrittura = float(intervallo_scrittura)
         self.spazio_minimo_mb = spazio_minimo_mb
+        self.offset_mv = float(offset_mv)
+        self._offset_cont = 0.0           # in conteggi ADC (thread di elaborazione)
+        self._troncati = 0                # valori troncati non ancora scritti nel log
+        self._t_troncati = 0.0
         self.log = registro.get()
         self.coda = queue.Queue()
         self.comandi = queue.Queue()
@@ -158,6 +164,7 @@ class Sessione(object):
             if abs(self.fs / self.dec - fsv) > 1e-6 * fsv:
                 self.log.info("Frequenza del filtrato: %.6g Hz (acquisizione %.6g Hz / %d; "
                               "richiesta %.6g Hz)", self.fs / self.dec, self.fs, self.dec, fsv)
+            self._calcola_offset()
             conv = self.unita_per_conteggio()
             soglia_picco = self.soglia_picchi_unita / conv if self.soglia_picchi_unita > 0 else 0
             self.elab = filters.Elaboratore(self.par, self.fs, self.dec, self.soglia_sat,
@@ -174,6 +181,7 @@ class Sessione(object):
             self.log.info("Percorso di calcolo: %s", compat.descrizione_percorso())
             self.log.info("Filtro: %s; filtrato a %.6g Hz (decimazione %d)", self.par.descrizione(),
                           self.fs / self.dec, self.dec)
+            self.log.info("Offset in uso: %s mV", offset.testo(self.offset_mv, True))
             self._t_elab = threading.Thread(target=self._ciclo_elaborazione, name="elaborazione")
             self._t_elab.daemon = True
             self._t_acq = threading.Thread(target=self._ciclo_acquisizione, name="acquisizione")
@@ -211,6 +219,27 @@ class Sessione(object):
 
     def imposta_lpf8(self, taglio, guadagno=None):
         self.comandi.put(("lpf8", (taglio, guadagno)))
+
+    def imposta_offset(self, mv):
+        self.comandi.put(("offset", float(mv)))
+
+    def _calcola_offset(self):
+        c = offset.in_conteggi(self.offset_mv, self.cal or {})
+        if c is None:
+            c = 0.0
+            if self.offset_mv:
+                t = ("Offset non applicato: il canale e' in %s, non in mV" % self.cal.get("unita"))
+                self.log.warning(t)
+                self.messaggi.put(("avviso", t))
+        self._offset_cont = c
+
+    def _segnala_troncati(self):
+        n, self._troncati = self._troncati, 0
+        self._t_troncati = time.time()
+        t = ("Offset %s mV: %d campioni del filtrato fuori scala int16, troncati"
+             % (offset.testo(self.offset_mv, True), n))
+        self.log.warning(t)
+        self.messaggi.put(("avviso", t))
 
     def marker(self, testo):
         self.comandi.put(("marker", testo))
@@ -330,6 +359,15 @@ class Sessione(object):
                     if self.reg is not None:
                         self.reg.evento_parametri("lpf8", prima, dopo)
                         self.reg.meta["lpf8"] = dopo
+                elif cmd == "offset":
+                    prima = self.offset_mv
+                    self.offset_mv = arg
+                    self._calcola_offset()
+                    t = self.campioni / self.fs if self.fs else 0
+                    self.log.info("Cambio offset a t=%.3f s: %s mV -> %s mV", t, offset.testo(prima, True),
+                                  offset.testo(arg, True))
+                    if self.reg is not None:
+                        self.reg.cambio_offset(prima, arg, self._offset_cont)
                 elif cmd == "marker":
                     t = self.campioni / self.fs if self.fs else 0
                     if self.reg is not None:
@@ -358,7 +396,8 @@ class Sessione(object):
                 cartella, self.cal, self.fs, self.dec, self.par, self.cfg.get("durata_record_s", 60.0),
                 self.dev.info(), self.lpf8, self.lpf8_guadagno, campione_inizio=self.campioni,
                 percorso_numpy=compat.descrizione_percorso(),
-                separatore=self.cfg.get("separatore", ","))
+                separatore=self.cfg.get("separatore", ","),
+                offset_mv=self.offset_mv, offset_conteggi=self._offset_cont)
         except Exception as e:
             self.log.error("Impossibile iniziare la registrazione in %s: %s", cartella, e)
             self.messaggi.put(("errore", "Impossibile iniziare la registrazione in %s:\n%s\n"
@@ -380,6 +419,8 @@ class Sessione(object):
         if self.reg is None:
             return
         try:
+            if self._troncati:
+                self._segnala_troncati()
             self._flush()
             self.reg.chiudi()
             self.log.info("Registrazione chiusa: %s, %.1f s, %d record, campioni persi %d, "
@@ -476,13 +517,21 @@ class Sessione(object):
         # 3. filtrato su disco
         if self.reg is not None:
             try:
+                if self._offset_cont:
+                    dec, troncati = offset.somma_int16(y, (-self.campioni) % self.dec, self.dec,
+                                                       self._offset_cont)
+                    if troncati:
+                        self.reg.troncamento(troncati)
+                        self._troncati += troncati
+                        if time.time() - self._t_troncati >= 5.0:    # al massimo una riga ogni 5 s
+                            self._segnala_troncati()
                 self.reg.scrivi_filtrato(dec)
             except Exception:
                 self.log.error("Errore salvando il filtrato:\n%s", traceback.format_exc())
         # 4. grafico
         try:
             conv = self.unita_per_conteggio()
-            yz = self.cal.get("yz", 0.0)
+            yz = self.cal.get("yz", 0.0) - self._offset_cont
             if hasattr(dati, "tolist"):
                 grezzo_l = dati.tolist()
             else:

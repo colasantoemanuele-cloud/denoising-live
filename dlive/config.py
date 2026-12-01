@@ -116,6 +116,9 @@ VOCI = [
      "esistenti.  Se il guadagno dell'LPF-8 non e' 1, usare 0,001 x guadagno."),
     ("calibrazione", "yz", "0", "reale", "Livello di zero (conteggi ADC)."),
     ("calibrazione", "unita", "mV", "testo", "Unita' di misura."),
+    ("calibrazione", "offset_mv", "0", "reale",
+     "Correzione dello zero (mV, da -200 a 200): si somma al segnale mostrato e\n"
+     "al file filtrato; il file grezzo non cambia.  Si regola dalla finestra."),
     ("calibrazione", "nome_canale", "AI2", "testo",
      "Nome del canale scritto nei file (max 8 caratteri)."),
 
@@ -323,6 +326,10 @@ class Configurazione(object):
         if not (0 <= self["filtro.durata_max_picco_ms"] <= 500):
             errori.append("[filtro] durata_max_picco_ms = %g fuori dall'intervallo 0-500 ms"
                           % self["filtro.durata_max_picco_ms"])
+        from . import offset
+        if not (-offset.LIMITE_MV <= self["calibrazione.offset_mv"] <= offset.LIMITE_MV):
+            errori.append("[calibrazione] offset_mv = %g fuori dall'intervallo da -%g a %g mV"
+                          % (self["calibrazione.offset_mv"], offset.LIMITE_MV, offset.LIMITE_MV))
         from . import lpf8
         e8, a8 = lpf8.controlla(self["lpf8.taglio_hz"], fa, self["lpf8.guadagno"],
                                 self["calibrazione.yg"], self["calibrazione.unita"])

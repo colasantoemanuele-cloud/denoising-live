@@ -87,6 +87,9 @@ Nella finestra:
    grafico al secondo (**Aggiornamento (Hz)**: 2, 5 predefinito, 10; effetto immediato,
    salvato in `config.ini`), la finestra (10 s,
    30 s, 2 min, 10 min), la scala Y; si inseriscono marker con l'ora (Invio).
+   Nella barra in alto: **Filtro: ON / OFF** (tasto **F2**) mostra o nasconde il filtrato **solo a
+   schermo** (OFF = solo grezzo; il filtro non si ferma e si salvano sempre entrambi i file;
+   ogni cambio va nel log) e **Offset (mV)** corregge lo zero (§ 6.2).
 4. **Ferma**.
 
 File utili per vedere il filtro: `071210_001.wcp` record 2 (rumore 25–50 Hz fortissimo),
@@ -134,7 +137,7 @@ nessun controllo esca dalla finestra.
 ### Test
 
 ```bash
-python -m pytest tests --ignore=tests/validazione -q   # ~7 minuti, 375 test
+python -m pytest tests --ignore=tests/validazione -q   # ~7 minuti, 407 test
 DLIVE_TEST_VELOCI=1 python -m pytest tests -q   # senza il test di 3 ore
 vermin -t=3.4- --violations main.py diagnostica_digidata.py dlive
 python strumenti/prestazioni.py     # tempo CPU
@@ -171,6 +174,7 @@ dlive/
   lpf8.py                  filtro analogico LPF-8: valori ammessi, Bypass, rischio di aliasing
   winwcp_impostazioni.py   lettura (solo lettura) di winwcp.ini e lab interface settings.xml
   rilevamento.py           rilevamento sul posto (Windows, diritti, Python, schermo, disco, DLL, WinWCP...)
+  offset.py                correzione dello zero (mV): lettura, conversione, somma con troncamento int16
   scala.py                 dimensione dell'interfaccia (scala automatica / manuale, font)
   wcpfile.py               lettore/scrittore .wcp (WinWCP V9 / 5.1.6), con e senza numpy
   filters.py               progettazione (bilineare, senza scipy) e filtraggio SOS in tempo reale
@@ -230,7 +234,7 @@ p. 21). Se mancano, gli script lo dicono con il rimedio.
 | script | cosa fa |
 |---|---|
 | `prepara.bat` | **sul PC con internet** (Windows 10/11): scarica i due file con `curl.exe` (o con PowerShell se `curl` non c'è) in `.part` e li rinomina solo se la dimensione è giusta, poi chiama `verifica_pacchetto.bat /prepara`; finisce con `TUTTO A POSTO: copia questa cartella sulla chiavetta` oppure, se il download non riesce, dà i due link da scaricare a mano. Su XP dice che va usato sul PC con internet; se il ZIP non è estratto lo dice |
-| `verifica_pacchetto.bat` | (non serve lanciarlo a mano: lo chiamano `prepara.bat` e `installa.bat`) controlla che nella cartella ci siano i due file scaricati e i 36 file del programma con **nome e dimensione giusti** (le dimensioni le scrive `strumenti/genera_verifica_pacchetto.py`, un test controlla che siano aggiornate); su Windows 10/11 verifica anche lo **SHA-256** con `certutil` (Windows 7: byte separati da spazi; XP non ha `certutil`: lo fa poi `installa.bat`). Riconosce il ZIP non estratto e i file scaricati due volte (`python-3.4.4 (1).msi`). Non modifica nulla; funziona su XP e su Windows 10/11 |
+| `verifica_pacchetto.bat` | (non serve lanciarlo a mano: lo chiamano `prepara.bat` e `installa.bat`) controlla che nella cartella ci siano i due file scaricati e i 37 file del programma con **nome e dimensione giusti** (le dimensioni le scrive `strumenti/genera_verifica_pacchetto.py`, un test controlla che siano aggiornate); su Windows 10/11 verifica anche lo **SHA-256** con `certutil` (Windows 7: byte separati da spazi; XP non ha `certutil`: lo fa poi `installa.bat`). Riconosce il ZIP non estratto e i file scaricati due volte (`python-3.4.4 (1).msi`). Non modifica nulla; funziona su XP e su Windows 10/11 |
 | `installa.bat` | **rileva** Windows, Service Pack (avvisa sotto XP SP2), 32/64 bit, diritti, spazio su C:, Python già presenti (se è registrato un Python 3.4 fuori da `C:\Python34` usa quello), tutto in `installa_log.txt` → `verifica_pacchetto.bat /installa` → installa Python 3.4.4 in `C:\Python34` (se non c'è già; log in `python_msi_log.txt`; spiega i codici d'errore di msiexec) → controlla che sia 3.4 a 32 bit con tkinter e ctypes → **SHA-256** dei due file con Python (`python -m dlive.pacchetto`) → installa numpy con il pip incluso e **prova a usarlo** (se non funziona lo toglie: il programma userà il percorso senza numpy) → copia il programma in `C:\denoising_live` **conservando un `config.ini` già presente** → tre collegamenti sul desktop → cerca **WinWCP** (`C:\WinWCP*`, `Programmi\WinWCP*`, `Programmi\Strathclyde*\WinWCP*`), **`AxDD132x.dll` e `Axoutils32.dll`** nella sua cartella e **WinASPI** (`wnaspi32.dll`, `aspi32.sys`) → **rilevamento completo** (`python -m dlive.rilevamento`, § 4 passo 1b) in `C:\denoising_live\rilevamento_pc.txt`. Alla fine dice `INSTALLAZIONE COMPLETATA.` oppure quante ATTENZIONI ci sono |
 | `diagnostica.bat` | usa il Python scritto da `installa.bat` in `C:\denoising_live\python_percorso.txt` (anche fuori da `C:\Python34`), altrimenti `C:\Python34`; se manca Python o lo script lo dice; avvisa se WinWCP è aperto; esegue `diagnostica_digidata.py` (§ 4) e riassume l'esito (`ESITO: nessun errore…` / `ci sono errori…`) |
 | `raccogli_risultati.bat` | icona **Raccogli risultati** (la crea `installa.bat`), oppure doppio clic nella cartella del progetto: copia in `risultati_prova_AAMMGG_HHMM` sul Desktop report della diagnostica, `log`, `dati_registrati` (registrazioni e JSON), `diagnostica_*.wcp/.csv`, `rilevamento_pc.txt`, `config.ini` (e `.bak`), `installa_log.txt`, `python_msi_log.txt` e un `elenco.txt`; copia quello che c'è anche se installazione o prova si sono fermate a metà; non cancella nulla. Data e ora da `wmic` (altrimenti dalla data di Windows), Desktop dal registro |
@@ -515,6 +519,17 @@ zero è piatto entro 2 mV), sovraelongazione e ritardo sul gradino, taglio 5 Hz,
   e picchi (conteggi ed elenco), errori di scrittura, percorso di calcolo,
   `chiusura_regolare` (false se il programma si è interrotto).
 
+* **Offset** (`[calibrazione] offset_mv`, `dlive/offset.py`): si somma al segnale mostrato e al
+  file **filtrato**; il **grezzo resta quello letto dal Digidata**. Un conteggio vale 0,306 mV,
+  quindi si somma in virgola mobile **prima** dell'arrotondamento a int16 (nel file la
+  risoluzione resta 0,306 mV; a schermo 0,1). Fuori scala si tronca, con avviso e riga nel log.
+  Nel JSON: `offset` (iniziale, attuale, campioni troncati) e, per ogni cambio durante la
+  registrazione, una voce in `cambi_parametri` con tempo, ora e record; nell'intestazione del
+  filtrato solo il testo `ID` (`offset iniz. +1,5 mV`, se non è zero). `YZ`, `YG` e la struttura
+  non cambiano. Su un canale non in tensione (V, mV, µV) non si applica e avvisa.
+  Per regolarlo: § B9 della guida completa; uno scarto che cresce col valore è un problema di
+  guadagno (LPF-8 o scala), che l'offset non corregge.
+
 ### 6.3 Resistenza ai crash e disco poco affidabile
 
 Scelta: **il record in corso è sempre su disco, intero, e già contato in `NR`**. Ogni secondo
@@ -694,7 +709,7 @@ violazione, minimo richiesto 3.3**. Tutta la suite di test gira in Docker su
 ## 8. Test eseguiti (riepilogo)
 
 * **Validazione oggettiva** (§ 11): 42 voci con soglie fisse, verdetto *PRONTO PER LA PROVA IN LABORATORIO*.
-* **375 test pytest** su Linux (tutti superati tranne 4 saltati senza display virtuale; 32 in `tests/test_bat_espansione.py` con l'emulatore delle regole di cmd su ogni `.bat` (§ 3); 56 in `tests/test_pacchetto.py` sulla cartella d'installazione e sulle guide, con gli script `.bat` eseguiti con Wine e **la guida rapida seguita alla lettera** sotto Wine a 32 bit: `prepara.bat`, `installa.bat` con il vero Python 3.4.4, Diagnostica con la DLL simulata e la domanda sull'ingresso, il programma in modalità Digidata con la DLL simulata (`main.py --finto --prova-gui`), `raccogli_risultati.bat`, § 3; 21 in `tests/test_ingresso_segnale.py` sul passo 9 della diagnostica (ingresso del segnale, domanda S/N, `config.ini` cambiato solo in quella riga e salvato dal Blocco note) e sulle diagnostiche brevi (`--secondi` sotto 2 s); 6 in `tests/test_rapporto_verdetto.py` sul verdetto del rapporto riproducibile; 12 in `tests/test_nomi_file.py` sulla numerazione dei file; 71 della fase 5 in `tests/test_fase5.py`: protocollo come WinWCP, `RTIMESECS`, LPF-8, impostazioni di WinWCP, rilevamento sul posto con un ambiente finto, comando di raccolta, `leggi_info_lab.py`) (Python 3.12, numpy 2.5, scipy 1.18, neo 0.14): filtri contro
+* **407 test pytest** su Linux (quelli della finestra si saltano senza display virtuale; 32 in `tests/test_offset.py` su offset e filtro ON/OFF a schermo; 32 in `tests/test_bat_espansione.py` con l'emulatore delle regole di cmd su ogni `.bat` (§ 3); 56 in `tests/test_pacchetto.py` sulla cartella d'installazione e sulle guide, con gli script `.bat` eseguiti con Wine e **la guida rapida seguita alla lettera** sotto Wine a 32 bit: `prepara.bat`, `installa.bat` con il vero Python 3.4.4, Diagnostica con la DLL simulata e la domanda sull'ingresso, il programma in modalità Digidata con la DLL simulata (`main.py --finto --prova-gui`), `raccogli_risultati.bat`, § 3; 21 in `tests/test_ingresso_segnale.py` sul passo 9 della diagnostica (ingresso del segnale, domanda S/N, `config.ini` cambiato solo in quella riga e salvato dal Blocco note) e sulle diagnostiche brevi (`--secondi` sotto 2 s); 6 in `tests/test_rapporto_verdetto.py` sul verdetto del rapporto riproducibile; 12 in `tests/test_nomi_file.py` sulla numerazione dei file; 71 della fase 5 in `tests/test_fase5.py`: protocollo come WinWCP, `RTIMESECS`, LPF-8, impostazioni di WinWCP, rilevamento sul posto con un ambiente finto, comando di raccolta, `leggi_info_lab.py`) (Python 3.12, numpy 2.5, scipy 1.18, neo 0.14): filtri contro
   scipy (risposta, notch, poli di Bessel tabulati, sosfilt), attenuazioni, blocchi = colpo
   unico, ritardo/sovraelongazione, cambi dal vivo senza salti, saturazione e picchi,
   decimazione; lettura dei 7 file di prova (con e senza numpy) contro il lettore di
@@ -797,10 +812,10 @@ iniziali da WinWCP, § 4 passo 1b), `chunks_per_second = 0` (come WinWCP); `[fil
 (0–500, § 6.1); `[salvataggio]
 frequenza_salvataggio_hz = 125`, `durata_record_s = 60`, `intervallo_scrittura_s = 1`,
 `separatore_decimale = auto` (quello di Windows; o virgola/punto); `[grafico] aggiornamento_hz = 5` (2, 5 o 10, anche dalla
-finestra); `[calibrazione] yg = 0,001`, `yz = 0`, `unita = mV`;
+finestra); `[calibrazione] yg = 0,001`, `yz = 0`, `unita = mV`, `offset_mv = 0` (da −200 a 200, anche dalla finestra);
 `[lpf8] taglio_hz = 15` (valori dell'LPF-8: 0,1-199,9 Hz a passi di 0,1, 200-19 990 Hz a
 passi di 10; 0 = Bypass; avviso di aliasing sopra ~150 Hz), `guadagno = 1`; `[interfaccia] dimensione = auto` (o una percentuale, § 1). La
-finestra salva da sola filtro, taglio LPF-8, cartella dati e dimensione dell'interfaccia.
+finestra salva da sola filtro, taglio LPF-8, offset, cartella dati e dimensione dell'interfaccia.
 
 ---
 

@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import compat
 from . import filters
 from . import lpf8
+from . import offset
 from . import registro
 from . import sysinfo
 from .acquisizione import Sessione
@@ -25,6 +26,7 @@ AGGIORNAMENTI_HZ = (2.0, 5.0, 10.0)
 PRESET_TAGLIO = (1.0, 2.0, 5.0, 10.0)
 COL_GREZZO = "#b8b8b8"
 COL_FILTRATO = "#d62728"
+COL_SOLO_GREZZO = "#303030"      # filtro OFF: grezzo da solo, ben visibile
 COL_SFONDO = "white"
 COL_GRIGLIA = "#e6e6e6"
 
@@ -73,6 +75,7 @@ class Grafico(object):
         self.contatore = 0
         self.ymin, self.ymax = -150.0, 150.0
         self.auto = True
+        self.mostra_filtrato = True
         self.unita = "mV"
         self.id_grezzo = canvas.create_line(0, 0, 0, 0, fill=COL_GREZZO, width=scala.px(1))
         self.id_filtrato = canvas.create_line(0, 0, 0, 0, fill=COL_FILTRATO, width=max(2, scala.px(2)))
@@ -129,11 +132,24 @@ class Grafico(object):
         if len(cols) > self.n_colonne:
             del cols[:len(cols) - self.n_colonne]
 
+    def imposta_vista(self, mostra_filtrato):
+        """Mostra o nasconde la traccia filtrata senza ridisegnare: le coordinate
+        restano sempre aggiornate, quindi ricompare subito e al posto giusto."""
+        self.mostra_filtrato = mostra_filtrato
+        self.c.itemconfigure(self.id_filtrato, state="normal" if mostra_filtrato else "hidden")
+        self.c.itemconfigure(self.id_grezzo, fill=COL_GREZZO if mostra_filtrato else COL_SOLO_GREZZO)
+
     def _scala_auto(self):
         if not self.colonne:
             return
-        lo = min(c[2] for c in self.colonne)
-        hi = max(c[3] for c in self.colonne)
+        if self.mostra_filtrato:
+            lo = min(c[2] for c in self.colonne)
+            hi = max(c[3] for c in self.colonne)
+        else:
+            # solo grezzo: si ignora il 2 % di colonne estreme (picchi isolati)
+            k = len(self.colonne) // 50
+            lo = sorted(c[0] for c in self.colonne)[k]
+            hi = sorted(c[1] for c in self.colonne)[-1 - k]
         span = max(hi - lo, 2.0)
         lo -= 0.15 * span
         hi += 0.15 * span
@@ -426,6 +442,8 @@ class FinestraPrincipale(object):
         self.errori_scrittura = []
         self._dopo_id = None
         self._taglio_dopo = None
+        self._offset_dopo = None
+        self.filtro_visibile = True
         self.chiusura = False
         self.unita = "mV"
         self._t_disco = 0.0
@@ -443,6 +461,7 @@ class FinestraPrincipale(object):
         self.log.info("Dimensione interfaccia: %s", self.scala.descrizione())
         self._crea_variabili()
         self._costruisci()
+        root.bind("<F2>", lambda ev: self.commuta_filtro())
         self._aggiorna_pulsanti()
         self._ciclo()
 
@@ -457,6 +476,8 @@ class FinestraPrincipale(object):
         self.var_taglio = tk.DoubleVar(value=self.par.fc)
         self.var_notch = tk.StringVar(value=" ; ".join(("%g" % f).replace(".", ",") for f in self.par.notch))
         self.var_lpf8 = tk.StringVar(value=lpf8.testo_campo(cfg["lpf8.taglio_hz"]))
+        self.var_offset = tk.StringVar(value=offset.testo(cfg["calibrazione.offset_mv"]))
+        self._offset_prima = self.var_offset.get()
         val0 = cfg["grafico.finestra_s"]
         self.var_finestra = tk.StringVar(value=min(FINESTRE, key=lambda f: abs(f[1] - val0))[0])
         self.var_aggiornamento = tk.StringVar(value=_fmt_hz(cfg["grafico.aggiornamento_hz"]))
@@ -487,6 +508,26 @@ class FinestraPrincipale(object):
         self.btn_anteprima = barra.aggiungi(ttk.Button(barra, text="Avvia anteprima", command=self.avvia_anteprima))
         self.btn_reg = barra.aggiungi(ttk.Button(barra, text="Avvia registrazione", command=self.avvia_registrazione))
         self.btn_ferma = barra.aggiungi(ttk.Button(barra, text="Ferma", command=self.ferma))
+        # larghezza fissa: il cambio ON/OFF non sposta gli altri controlli
+        self.btn_filtro = barra.aggiungi(tk.Button(barra, command=self.commuta_filtro, width=18, fg="white",
+                                                   activeforeground="white", font=fnt["DliveGrassetto"],
+                                                   takefocus=0, padx=px(4), pady=px(1)), prima=px(8))
+        # correzione dello zero: scritta, campo e Applica vanno a capo insieme
+        fo = barra.aggiungi(ttk.Frame(barra), prima=px(8))
+        ttk.Label(fo, text="Offset (mV)").pack(side="left", padx=(0, px(4)))
+        so = self.spin_offset = tk.Spinbox(fo, from_=-offset.LIMITE_MV, to=offset.LIMITE_MV,
+                                           increment=offset.PASSO_MV, textvariable=self.var_offset, width=7)
+        so.config(command=(so.register(self._offset_freccia), "%d"))
+        so.pack(side="left")
+        so.bind("<Return>", lambda ev: self.applica_offset())
+        # le frecce di Tk leggono male la virgola ("1,5"): prima che cambino il
+        # testo se ne tiene una copia, e il passo lo calcola _offset_freccia
+        for ev_ in ("<ButtonPress-1>", "<KeyPress-Up>", "<KeyPress-Down>"):
+            so.bind(ev_, lambda ev: self._ricorda_offset())
+        ttk.Button(fo, text="Applica", command=self.applica_offset).pack(side="left", padx=(px(3), 0))
+        barra.aggiungi(ttk.Button(barra, text="Azzera offset", command=self.azzera_offset))
+        self.lbl_offset = barra.aggiungi(ttk.Label(barra, width=17, anchor="w", foreground="#555555",
+                                                   font=fnt["DlivePiccolo"]))
         if self.modalita == "simulazione":
             barra.aggiungi(ttk.Button(barra, text="Sorgente simulazione...", command=self.scegli_sorgente),
                            prima=px(8))
@@ -532,7 +573,8 @@ class FinestraPrincipale(object):
         self.canvas.bind("<Configure>", self._ridimensiona)
         self.grafico = Grafico(self.canvas, sc)
 
-        ttk.Label(dx, text="Filtrato attuale", font=fnt["DliveGrassetto"]).pack(anchor="w")
+        self.lbl_titolo_valore = ttk.Label(dx, text="Filtrato attuale", font=fnt["DliveGrassetto"])
+        self.lbl_titolo_valore.pack(anchor="w")
         self.lbl_valore = tk.Label(dx, text="- %s" % self.unita, font=fnt["DliveValore"], fg=COL_FILTRATO,
                                    width=9, anchor="e")
         self.lbl_valore.pack(anchor="w", fill="x", pady=(0, px(6)))
@@ -609,8 +651,8 @@ class FinestraPrincipale(object):
         e2.pack(side="left", padx=(px(3), 0))
         for e_ in (e1, e2):
             e_.bind("<Return>", lambda ev: self._cambia_scala())
-        ttk.Label(lf3, text="grigio = grezzo, rosso = filtrato", foreground="#555555",
-                  font=fnt["DlivePiccolo"]).grid(row=5, column=0, columnspan=4, sticky="w", pady=(px(4), 0))
+        self.lbl_legenda = ttk.Label(lf3, foreground="#555555", font=fnt["DlivePiccolo"])
+        self.lbl_legenda.grid(row=5, column=0, columnspan=4, sticky="w", pady=(px(4), 0))
 
         self.lbl_sorgente = ttk.Label(dx, text=self._testo_sorgente, wraplength=a_capo, foreground="#333333",
                                       font=fnt["DlivePiccolo"])
@@ -619,6 +661,8 @@ class FinestraPrincipale(object):
         if self._avviso is not None:
             self.mostra_avviso(*self._avviso)
         self._aggiorna_info_filtro()
+        self._mostra_offset()
+        self._applica_vista()
         self._cambia_scala()
 
     def _ricostruisci_finestra(self):
@@ -710,6 +754,86 @@ class FinestraPrincipale(object):
             g.auto = True
         g._ultimo_ridisegno_assi = None
         g.disegna()
+
+    # -------------------------------------------------- filtro ON/OFF a schermo
+    def commuta_filtro(self):
+        """Solo la vista: il filtro e il salvataggio non cambiano."""
+        self.filtro_visibile = not self.filtro_visibile
+        self._applica_vista()
+        s = self.sessione
+        if s is None or not s.in_corso:     # fermo: nessun disegno in arrivo
+            self.grafico.disegna()
+        t = "filtro a schermo %s (%s)" % ("ON" if self.filtro_visibile else "OFF",
+                                          time.strftime("%d/%m/%Y %H:%M:%S"))
+        self.log.info("Cambio vista: %s; si salvano sempre grezzo e filtrato", t)
+
+    def _applica_vista(self):
+        on = self.filtro_visibile
+        colore = "#1a7f37" if on else "#7a7a7a"
+        self.btn_filtro.config(text="Filtro: %s  (tasto F2)" % ("ON" if on else "OFF"), bg=colore,
+                               activebackground=colore)
+        self.lbl_titolo_valore.config(text="Filtrato attuale" if on else "Grezzo attuale")
+        self.lbl_valore.config(fg=COL_FILTRATO if on else COL_SOLO_GREZZO)
+        self.lbl_legenda.config(text="grigio = grezzo, rosso = filtrato" if on else "filtro OFF: solo grezzo")
+        self.grafico.imposta_vista(on)
+        self._mostra_valore()
+
+    def _mostra_valore(self):
+        s = self.sessione
+        if s is None or s.grafico is None:
+            return
+        v = s.grafico.ultimo_filtrato if self.filtro_visibile else s.grafico.ultimo_grezzo
+        if v is not None:
+            self.lbl_valore.config(text="%s %s" % (fmt_it(v, 1), self.unita))
+
+    # ------------------------------------------------------ correzione dello zero
+    def _ricorda_offset(self):
+        self._offset_prima = self.var_offset.get()
+
+    def _offset_freccia(self, verso):
+        try:
+            v = offset.leggi(self._offset_prima)
+        except ValueError:
+            v = self.cfg["calibrazione.offset_mv"]
+        self.imposta_offset(offset.passo(v, 1 if verso == "up" else -1))
+
+    def applica_offset(self):
+        try:
+            v = offset.leggi(self.var_offset.get())
+        except ValueError:
+            messagebox.showerror("Offset", "Offset non valido: scrivere i mV con la virgola o il punto "
+                                 "(es. 1,5), da -%g a %g." % (offset.LIMITE_MV, offset.LIMITE_MV))
+            self._mostra_offset()
+            return
+        self.imposta_offset(v)
+
+    def azzera_offset(self):
+        self.imposta_offset(0.0)
+
+    def imposta_offset(self, v):
+        prima = self.cfg["calibrazione.offset_mv"]
+        self.cfg.imposta("calibrazione.offset_mv", v)
+        self._mostra_offset()
+        if v == prima:
+            return
+        if self.sessione is not None and self.sessione.in_corso:
+            self.sessione.imposta_offset(v)         # lo scrive nel log
+        else:
+            self.log.info("Cambio offset: %s mV -> %s mV", offset.testo(prima, True), offset.testo(v, True))
+        # tenendo premuta una freccia si scrive config.ini una volta sola
+        if self._offset_dopo is not None:
+            self.root.after_cancel(self._offset_dopo)
+        self._offset_dopo = self.root.after(500, self._salva_offset)
+
+    def _salva_offset(self):
+        self._offset_dopo = None
+        self._salva_config()
+
+    def _mostra_offset(self):
+        v = self.cfg["calibrazione.offset_mv"]
+        self.var_offset.set(offset.testo(v))
+        self._ricorda_offset()
+        self.lbl_offset.config(text="in uso: %s mV" % offset.testo(v, True))
 
     def _taglio_mosso(self, valore):
         # applica dopo una breve pausa del cursore (effetto immediato senza
@@ -907,7 +1031,8 @@ class FinestraPrincipale(object):
                         soglia_picchi_unita=c["filtro.soglia_picchi_mv"],
                         durata_max_picco_s=c["filtro.durata_max_picco_ms"] / 1000.0,
                         intervallo_scrittura=c["salvataggio.intervallo_scrittura_s"],
-                        spazio_minimo_mb=c["generale.spazio_minimo_mb"])
+                        spazio_minimo_mb=c["generale.spazio_minimo_mb"],
+                        offset_mv=c["calibrazione.offset_mv"])
 
     def avvia_anteprima(self):
         if self.sessione is not None and self.sessione.in_corso:
@@ -1029,7 +1154,7 @@ class FinestraPrincipale(object):
                 self.mostra_avviso("ERRORE DI SCRITTURA SU DISCO: %s  - l'acquisizione continua, i dati "
                                    "restano in memoria e si riprova; controllare il disco o fermare e "
                                    "cambiare cartella." % testo)
-            elif tipo == "avviso_disco":
+            elif tipo in ("avviso_disco", "avviso"):
                 self.mostra_avviso(testo, colore="#b36b00")
             elif tipo == "persi":
                 self.mostra_avviso("Campioni persi: %d (il PC non ha letto in tempo il buffer della scheda)" % testo,
@@ -1061,8 +1186,7 @@ class FinestraPrincipale(object):
             if nuovi:
                 self.grafico.aggiungi_secchi(nuovi)
                 self.grafico.disegna()
-            if buf.ultimo_filtrato is not None:
-                self.lbl_valore.config(text="%s %s" % (fmt_it(buf.ultimo_filtrato, 1), self.unita))
+            self._mostra_valore()
         st = s.stato() if s is not None else {}
         attiva = bool(st.get("in_corso"))
         self.campi["modalita"].config(text="SIMULAZIONE" if self.modalita == "simulazione" else "DIGIDATA")
@@ -1104,6 +1228,9 @@ class FinestraPrincipale(object):
         if self.sessione is not None and self.sessione.in_corso:
             self.sessione.ferma()
         self.chiusura = True
+        if self._offset_dopo is not None:
+            self.root.after_cancel(self._offset_dopo)
+            self._salva_offset()
         if self._dopo_id is not None:
             try:
                 self.root.after_cancel(self._dopo_id)

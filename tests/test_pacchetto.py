@@ -224,7 +224,7 @@ def conta_guida_rapida():
 
 def test_guida_rapida_una_pagina_senza_parole_tecniche():
     c = conta_guida_rapida()
-    assert c["righe_md"] <= 45 and c["righe_txt"] <= 50 and c["parole"] <= 350, c
+    assert c["righe_md"] <= 45 and c["righe_txt"] <= 53 and c["parole"] <= 380, c
     g = _leggi("GUIDA_RAPIDA.md").decode("utf-8")
     for vietata in ("DLL", "SHA", "config.ini", "canale", "codifica", "WinASPI", "Python", "numpy"):
         assert vietata.lower() not in g.lower(), vietata
@@ -265,6 +265,7 @@ def test_guida_completa_coincide_con_script_e_finestra():
     citati = [
         "Avvia anteprima", "Avvia registrazione", "Ferma", "Aggiungi marker", "Marker:",
         "Aggiornamento (Hz)", "Taglio LPF-8 (Hz)", "Applica", "Filtrato attuale", "Grafico",
+        "Offset (mV)", "Scala Y fissa", "Filtro: %s  (tasto F2)",
         "denoising_live (Digidata)", "Diagnostica Digidata", "Raccogli risultati",
         "denoising_live - %s", "DIGIDATA 1322A", "Persi: %d", "REGISTRAZIONE", "anteprima",
         "Impostazioni di WinWCP", "Scheda occupata", "Driver Digidata", "Campioni persi",

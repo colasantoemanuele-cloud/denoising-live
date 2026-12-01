@@ -7,6 +7,7 @@ import os
 
 from . import compat
 from . import lpf8
+from . import offset
 from . import sysinfo
 from . import wcpfile
 
@@ -49,7 +50,7 @@ class Registrazione(object):
     def __init__(self, cartella, calibrazione, fs_acq, decimazione, par_filtro,
                  durata_record_s, info_dispositivo, lpf8_taglio, lpf8_guadagno=1.0,
                  campione_inizio=0, nome_base=None, percorso_numpy="", ident_extra="",
-                 separatore=","):
+                 separatore=",", offset_mv=0.0, offset_conteggi=0.0):
         if not os.path.isdir(cartella):
             os.makedirs(cartella)
         self.cartella = cartella
@@ -79,6 +80,9 @@ class Registrazione(object):
         canale_filt["nome"] = (nome[:6] + "_f")
         ident = "%s %s %s LPF-8 %s %s" % (NOME_PROGRAMMA, VERSIONE_PROGRAMMA, "%s",
                                        lpf8.descrizione(lpf8_taglio), ident_extra)
+        descr_filt = "filtrato " + par_filtro.descrizione()
+        if offset_conteggi:         # senza offset l'intestazione e' identica a prima
+            descr_filt += " offset iniz. %s mV" % offset.testo(offset_mv, True)
         comuni = dict(ad=self.cal.get("ad", 10.0), adcmax=self.cal.get("adcmax", 32677),
                       ora_creazione=self.ora_inizio, ora_inizio=self.ora_inizio,
                       rtimesecs=sysinfo.secondi_dall_avvio(),
@@ -101,7 +105,7 @@ class Registrazione(object):
             creati.append(self.percorso_raw)
             self.filt = wcpfile.ScrittoreWCP(self.percorso_filt, 1.0 / self.fs_filt, n_filt,
                                              [canale_filt],
-                                             ident=(ident % ("filtrato " + par_filtro.descrizione())).strip(),
+                                             ident=(ident % descr_filt).strip(),
                                              **comuni)
         except Exception as e:
             if self.percorso_raw in creati:
@@ -138,6 +142,11 @@ class Registrazione(object):
                            "e picchi isolati sostituiti dall'ultimo valore valido prima del "
                            "filtro; il file grezzo contiene i campioni originali",
             "lpf8": {"taglio_hz": lpf8_taglio, "guadagno": lpf8_guadagno},
+            "offset": {"iniziale_mv": offset_mv, "attuale_mv": offset_mv,
+                       "attuale_conteggi_adc": offset_conteggi or 0.0,
+                       "campioni_troncati": 0,
+                       "note": "sommato al file filtrato (e allo schermo), non al grezzo; i cambi "
+                               "durante la registrazione sono in cambi_parametri"},
             "cambi_parametri": [],
             "marker": [],
             "campioni_persi": 0,
@@ -173,6 +182,15 @@ class Registrazione(object):
         self.meta["cambi_parametri"].append({
             "t_s": round(self.t_rel(), 4), "ora": _iso(_ora()), "record": self.numero_record(),
             "descrizione": descrizione, "prima": prima, "dopo": dopo})
+        self._json_sporco = True
+
+    def cambio_offset(self, prima_mv, dopo_mv, conteggi):
+        self.evento_parametri("offset", {"offset_mv": prima_mv}, {"offset_mv": dopo_mv})
+        self.meta["offset"]["attuale_mv"] = dopo_mv
+        self.meta["offset"]["attuale_conteggi_adc"] = conteggi
+
+    def troncamento(self, n):
+        self.meta["offset"]["campioni_troncati"] += int(n)
         self._json_sporco = True
 
     def marker(self, testo):

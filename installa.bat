@@ -24,7 +24,7 @@ set DLIVE_FINESTRA=1
 cmd /k call "%~f0" %*
 exit /b
 :dentro
-echo denoising_live versione 2026-11-25
+echo denoising_live versione 2026-12-01
 setlocal
 cd /d "%~dp0"
 set "PYDIR=C:\Python34"
@@ -35,7 +35,7 @@ set PY_NOSTRO=0
 set ADMIN=si
 echo.
 echo ==== 0/8 Rilevamento del PC (scritto anche in installa_log.txt) ====
-> "%LOG%" echo denoising_live versione 2026-11-25
+> "%LOG%" echo denoising_live versione 2026-12-01
 if errorlevel 1 goto log_non_scrivibile
 >> "%LOG%" echo INSTALLAZIONE denoising_live - %DATE% %TIME% - %COMPUTERNAME%
 >> "%LOG%" echo Cartella d'installazione: "%~dp0"

@@ -8,7 +8,7 @@ set DLIVE_FINESTRA=1
 cmd /k call "%~f0" %*
 exit /b
 :dentro
-echo denoising_live versione 2026-11-25
+echo denoising_live versione 2026-12-01
 cd /d "%~dp0"
 rem --- quale Python: quello scritto da installa.bat in python_percorso.txt,
 rem     altrimenti C:\Python34 (installa.bat non cambia il PATH)

@@ -31,7 +31,9 @@ In laboratorio, con l'ok del professore
    "Vuoi usarlo? (S/N)", scrivi S e premi Invio. Alla fine deve dire "ESITO:
    nessun errore".
 9. Doppio clic sull'icona denoising_live (Digidata), poi premi Avvia
-   anteprima: nel grafico si muove il segnale.
+   anteprima: nel grafico si muove il segnale. Con l'elettrometro a 0 mV
+   regola Offset (mV) finche' la lettura coincide; poi prova +50 mV: se lo
+   scarto resta uguale basta l'offset; se cresce e' il guadagno: scrivimi.
 10. Premi Avvia registrazione. Dopo 2 minuti scrivi prova nella casella Marker
     e premi Invio. A 4 minuti premi Ferma e conferma. Fai una foto dello
     schermo, poi chiudi il programma.

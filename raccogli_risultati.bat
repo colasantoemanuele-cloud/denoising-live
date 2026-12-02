@@ -17,7 +17,7 @@ set DLIVE_FINESTRA=1
 cmd /k call "%~f0" %*
 exit /b
 :dentro
-echo denoising_live versione 2026-12-01
+echo denoising_live versione 2026-12-02
 setlocal
 cd /d "%~dp0"
 set "PROG=C:\denoising_live"
@@ -70,7 +70,7 @@ echo Fai una foto di questa finestra e mandala.
 pause
 exit /b 1
 :cartella_ok
->> "%R%\elenco.txt" echo denoising_live versione 2026-12-01
+>> "%R%\elenco.txt" echo denoising_live versione 2026-12-02
 >> "%R%\elenco.txt" echo Programma: "%PROG%"
 >> "%R%\elenco.txt" echo Cartella del progetto: "%PROGETTO%"
 echo.

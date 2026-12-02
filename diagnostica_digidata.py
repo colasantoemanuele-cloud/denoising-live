@@ -283,9 +283,22 @@ def main(argv=None):
                 canale = c_wcp
         except Exception as ex:
             rep.scrivi("impostazioni di WinWCP non leggibili: %s" % ex)
+    from dlive import conversione
+    try:
+        for r in winwcp_impostazioni.scala_per_diagnostica(cfg, canale, args.fs):
+            rep.scrivi(r)
+    except Exception as ex:
+        rep.scrivi("impostazioni di WinWCP non leggibili per la scala: %s" % ex)
+    cal = conversione.calibrazione_da_config(cfg)
+    if cfg["digidata.impostazioni_winwcp"] == "chiedi":
+        rep.scrivi("(impostazioni_winwcp = chiedi: il programma chiedera' all'avvio se usare i valori di "
+                   "WinWCP; qui si usano quelli di config.ini)")
+    for r in conversione.righe_scala(cal, cal["origini"], cfg["calibrazione.guadagno"],
+                                     cfg["calibrazione.offset_mv"]):
+        rep.scrivi(r)
     from dlive import lpf8
     e8, a8 = lpf8.controlla(cfg["lpf8.taglio_hz"], args.fs, cfg["lpf8.guadagno"],
-                            cfg["calibrazione.yg"], cfg["calibrazione.unita"])
+                            conversione.yg_file(cal), cfg["calibrazione.unita"])
     rep.scrivi("LPF-8 dichiarato in config.ini: %s, guadagno %g; attenuazione a %g Hz: %.0f dB"
                % (lpf8.descrizione(cfg["lpf8.taglio_hz"]), cfg["lpf8.guadagno"], args.fs / 2,
                   lpf8.attenuazione_db(args.fs / 2, cfg["lpf8.taglio_hz"])))
@@ -429,9 +442,7 @@ def main(argv=None):
                                     campioni_buffer=cfg["digidata.campioni_buffer"],
                                     chunks_per_second=cfg["digidata.chunks_per_second"],
                                     controlla_processi=not args.finto,
-                                    calibrazione={"yg": cfg["calibrazione.yg"], "yz": cfg["calibrazione.yz"],
-                                                  "unita": cfg["calibrazione.unita"],
-                                                  "nome": cfg["calibrazione.nome_canale"]})
+                                    calibrazione=cal)
         dev.lib = lib_ok[1]
         dev.percorso_dll = lib_ok[0]
         dev.apri()
@@ -449,18 +460,18 @@ def main(argv=None):
         rep.esito(8, False, "eccezione:\n%s" % traceback.format_exc())
         return _riepilogo(rep, cfg)
 
-    conv = 10.0 / 32677 / cfg["calibrazione.yg"]
+    conv = conversione.unita_per_conteggio(cal)
     rep.passo(9, "Campioni singoli (DD132X_GetAIValue)")
     try:
         vals = [dev.leggi_valore_singolo(canale) for _ in range(10)]
-        rep.scrivi("AI%d: %s conteggi = %s mV" % (canale, vals, ["%.1f" % (v * conv) for v in vals]))
+        rep.scrivi("AI%d: %s conteggi = %s mV" % (canale, vals, ["%.1f" % ((v - cal["yz"]) * conv) for v in vals]))
         letture = {}
         for ch in range(16):
             v = [dev.leggi_valore_singolo(ch) for _ in range(LETTURE_PER_INGRESSO)]
             letture[ch] = v
             med = sorted(v)[len(v) // 2]
             rep.scrivi("  AI%-2d = %6d conteggi = %8.1f mV   (min %d, max %d su %d letture)"
-                       % (ch, med, med * conv, min(v), max(v), len(v)))
+                       % (ch, med, (med - cal["yz"]) * conv, min(v), max(v), len(v)))
         rep.esito(9, True, "lettura singola riuscita")
         nuovo = _ingresso_del_segnale(rep, cfg, letture)
         if nuovo is not None:
@@ -507,13 +518,13 @@ def main(argv=None):
         with open(p_csv, "w") as f:
             f.write("tempo_s;conteggi;mV\n")
             for i, v in enumerate(dati):
-                f.write(("%.4f;%d;%.3f\n" % (i / dev.fs, v, v * conv)).replace(".", ","))
+                f.write(("%.4f;%d;%.3f\n" % (i / dev.fs, v, (v - cal["yz"]) * conv)).replace(".", ","))
         rep.scrivi("Salvato %s" % p_csv)
         p_wcp = os.path.join(args.uscita, nome + ".wcp")
         n = wcpfile.campioni_per_record(args.secondi, dev.fs)
         w = wcpfile.ScrittoreWCP(p_wcp, 1.0 / dev.fs, max(n, 256), [{
             "nome": cfg["calibrazione.nome_canale"], "unita": cfg["calibrazione.unita"],
-            "yg": cfg["calibrazione.yg"], "yz": cfg["calibrazione.yz"]}], ident="diagnostica denoising_live")
+            "yg": conversione.yg_file(cal), "yz": cfg["calibrazione.yz"]}], ident="diagnostica denoising_live")
         w.aggiungi(dati)
         w.chiudi()
         rep.scrivi("Salvato %s (da aprire con WinWCP per verificare il formato)" % p_wcp)
@@ -605,7 +616,8 @@ def _acquisisci(dev, secondi, rep):
 def _analisi(rep, dati, fs, conv, cfg):
     from dlive import compat, filters
     rep.passo(11, "Segnale, rumore e filtro predefinito")
-    x = [v * conv for v in dati]
+    yz = cfg["calibrazione.yz"]
+    x = [(v - yz) * conv for v in dati]
     n = len(x)
     m = sum(x) / n
     sd = math.sqrt(sum((v - m) ** 2 for v in x) / n)

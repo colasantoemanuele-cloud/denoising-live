@@ -396,6 +396,18 @@ def controlla_winwcp(amb, cfg=None):
     fs = cfg["digidata.frequenza_acquisizione_hz"] if cfg is not None else 1000.0
     valori, note, avvisi = wi.proposta(imp, canale, fs)
     det.extend("nota: " + n for n in note)
+    if "calibrazione.yg" in valori:
+        from . import conversione
+        cal = {"yg": valori["calibrazione.yg"], "guadagno_canale": valori["calibrazione.guadagno_canale"],
+               "yz": valori["calibrazione.yz"], "unita": valori["calibrazione.unita"],
+               "ad": valori.get("digidata.range_v", 10.0)}
+        o = imp.origini
+        det.append("scala di WinWCP 5.1.6 per questo canale: V/unita' %s [%s]; guadagno %s [%s]; zero %s "
+                   "conteggi [%s]; range %s V, ADCMAX %d [%s] => 1 conteggio = %s %s"
+                   % (wi._g(cal["yg"]), o.get("calibrazione.yg"), wi._g(cal["guadagno_canale"]),
+                      o.get("calibrazione.guadagno_canale"), wi._g(cal["yz"]), o.get("calibrazione.yz"),
+                      wi._g(cal["ad"]), conversione.ADCMAX_1322A, conversione.ORIGINE_ADCMAX,
+                      wi._g(conversione.unita_per_conteggio(cal)), cal["unita"]))
     if cfg is not None:
         diff = wi.differenze(cfg, valori)
         det.extend("proposta: %s = %r (config.ini: %r)" % (k, v, a) for k, a, v in diff)

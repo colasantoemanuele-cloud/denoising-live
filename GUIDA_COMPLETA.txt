@@ -4,7 +4,10 @@ GUIDA COMPLETA: INSTALLARE E PROVARE DENOISING_LIVE
 La versione in una pagina e' [GUIDA_RAPIDA.md](GUIDA_RAPIDA.md)
 (GUIDA_RAPIDA.txt): di solito basta quella. Questa guida spiega, passo per
 passo, come portare denoising_live sul PC del laboratorio (Windows XP, senza
-rete) e fare la prova completa con il Digidata 1322A.
+rete) e fare la prova completa con il Digidata 1322A. Tutte le funzioni del
+programma (scale del grafico, passato, pausa, salva con nome, CSV, guadagno e
+calibrazione...) sono spiegate in [GUIDA_UTENTE.md](GUIDA_UTENTE.md)
+(GUIDA_UTENTE.txt), che si apre anche dal programma col pulsante Guida (F1).
 
 Importante: il programma e' stato avviato una volta in laboratorio con il
 Digidata vero e funziona, ma la prova completa (diagnostica, apertura dei file
@@ -26,7 +29,7 @@ suoi file non vengono toccati.
 Le finestre nere non si chiudono da sole: alla fine di ogni script (anche dopo
 un errore) la finestra resta aperta; leggi la scritta, fai una foto se serve,
 poi chiudila. La prima riga dice la versione, per esempio "denoising_live
-versione 2026-12-01": deve leggersi nelle foto.
+versione 2026-12-02": deve leggersi nelle foto.
 
 ==============================================================================
 
@@ -194,8 +197,9 @@ tutti i 16 ingressi (AI0 ... AI15).
 
 B8. Avviare il programma. Doppio clic sull'icona denoising_live (Digidata).
 
-- All'avvio puo' chiedere "Impostazioni di WinWCP": rispondi Si' (usa canale e
-  calibrazione di WinWCP). Altri avvisi: vedi la parte C.
+- All'avvio puo' chiedere "Impostazioni di WinWCP": rispondi Si' (usa canale,
+  scala e zero di WinWCP: la lettura in mV e' calcolata con la stessa formula
+  di WinWCP). Altri avvisi: vedi la parte C.
 - Si apre la finestra denoising_live - DIGIDATA 1322A.
 
 B9. Anteprima. Premi Avvia anteprima.
@@ -215,7 +219,7 @@ B9. Anteprima. Premi Avvia anteprima.
 - Filtro ON/OFF a schermo: pulsante Filtro: ON in alto (o tasto F2). Con OFF
   si vede solo il grezzo; il filtro continua a lavorare e si salvano sempre
   entrambi i file. Per mostrare la differenza con la stessa scala: riquadro
-  Grafico, Scala Y fissa.
+  Grafico, Scala Y fissa:.
 - Offset (mV) (in alto): con l'elettrometro a 0 mV, regola le frecce (o scrivi
   il valore e premi Applica) finche' la lettura coincide; poi controlla un
   secondo valore, per esempio +50 mV. Vale per lo schermo e per il file _filt;
@@ -227,6 +231,11 @@ B9. Anteprima. Premi Avvia anteprima.
   non correggerlo, segnalamelo.
 - Se il grafico e' lento o a scatti: nel riquadro Grafico, Aggiornamento (Hz),
   scegli 2.
+- Le altre funzioni non servono per questa prova; se vuoi provarle: barra
+  sopra il grafico (+, -, ^, v, Auto per la scala Y; Durata; < per rivedere il
+  passato e Torna al live (Fine)), Pausa (F3), Salva con nome... (Ctrl+S),
+  Guadagno e Calibra...: le spiega la Guida (F1). Cartella dati... e
+  Dimensione (dell'interfaccia) sono in fondo al pannello a destra.
 
 B10. Registrazione di 4 minuti con un marker.
 
@@ -240,9 +249,10 @@ B10. Registrazione di 4 minuti con un marker.
 5. Chiudi denoising_live (la X in alto a destra).
 
 I file sono in C:\denoising_live\dati_registrati: AAMMGG_NNN_raw.wcp,
-AAMMGG_NNN_filt.wcp e AAMMGG_NNN.json (AAMMGG e' la data del PC, NNN un
-numero: per esempio 261124_001_raw.wcp). Se la data nel nome non e' quella di
-oggi, annotalo: l'orologio del PC e' sbagliato.
+AAMMGG_NNN_filt.wcp, AAMMGG_NNN.json e AAMMGG_NNN.csv (per Excel: quello che
+si vedeva a schermo) (AAMMGG e' la data del PC, NNN un numero: per esempio
+261124_001_raw.wcp). Se la data nel nome non e' quella di oggi, annotalo:
+l'orologio del PC e' sbagliato.
 
 B11. Aprire i file in WinWCP. Apri WinWCP e, dal menu File, apri
 C:\denoising_live\dati_registrati\AAMMGG_NNN_raw.wcp, poi AAMMGG_NNN_filt.wcp.
@@ -371,7 +381,7 @@ Cosa c'e' nella cartella (per sapere cosa cercare se va copiato a mano):
    se la diagnostica l'ha cambiato), da C:\denoising_live
 2. la cartella log
 3. la cartella dati_registrati: AAMMGG_NNN_raw.wcp, AAMMGG_NNN_filt.wcp,
-   AAMMGG_NNN.json
+   AAMMGG_NNN.json, AAMMGG_NNN.csv
 4. i file della diagnostica diagnostica_AAMMGG_HHMMSS.wcp e .csv
 5. dalla cartella del progetto: installa_log.txt e python_msi_log.txt
 6. elenco.txt: cosa e' stato copiato e cosa no

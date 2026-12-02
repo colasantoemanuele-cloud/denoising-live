@@ -24,7 +24,7 @@ set DLIVE_FINESTRA=1
 cmd /k call "%~f0" %*
 exit /b
 :dentro
-echo denoising_live versione 2026-12-01
+echo denoising_live versione 2026-12-02
 setlocal
 cd /d "%~dp0"
 set "PYDIR=C:\Python34"
@@ -35,7 +35,7 @@ set PY_NOSTRO=0
 set ADMIN=si
 echo.
 echo ==== 0/8 Rilevamento del PC (scritto anche in installa_log.txt) ====
-> "%LOG%" echo denoising_live versione 2026-12-01
+> "%LOG%" echo denoising_live versione 2026-12-02
 if errorlevel 1 goto log_non_scrivibile
 >> "%LOG%" echo INSTALLAZIONE denoising_live - %DATE% %TIME% - %COMPUTERNAME%
 >> "%LOG%" echo Cartella d'installazione: "%~dp0"
@@ -188,7 +188,7 @@ echo Rimedio: usare un utente amministratore; controllare che il disco C: non si
 goto errore
 :dest_ok
 set COPIA_OK=1
-for %%f in (main.py diagnostica_digidata.py avvia.bat diagnostica.bat raccogli_risultati.bat README.md GUIDA_RAPIDA.txt GUIDA_COMPLETA.txt) do call :copia "%%f"
+for %%f in (main.py diagnostica_digidata.py avvia.bat diagnostica.bat raccogli_risultati.bat README.md GUIDA_RAPIDA.txt GUIDA_COMPLETA.txt GUIDA_UTENTE.txt) do call :copia "%%f"
 xcopy /e /i /y /q dlive "%DEST%\dlive" >nul
 if errorlevel 1 set COPIA_OK=0
 if "%COPIA_OK%"=="1" goto copia_ok

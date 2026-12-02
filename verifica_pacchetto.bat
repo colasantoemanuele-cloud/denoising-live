@@ -12,7 +12,7 @@ rem  dentro cmd /k (lo fanno gli script che lo chiamano).
 rem  Regole di scrittura: vedi installa.bat (niente blocchi con variabili,
 rem  percorsi tra virgolette, niente %X:...% su variabili non definite).
 rem =====================================================================
-echo denoising_live versione 2026-12-01
+echo denoising_live versione 2026-12-02
 setlocal
 cd /d "%~dp0"
 set "MODO=%~1"
@@ -39,37 +39,40 @@ echo.
 echo -- 2. File del programma --
 rem ---- INIZIO ELENCO (generato da strumenti/genera_verifica_pacchetto.py: non modificare a mano)
 call :file "prepara.bat" 4389
-call :file "installa.bat" 15056
-call :file "disinstalla.bat" 3530
+call :file "installa.bat" 15073
+call :file "disinstalla.bat" 3547
 call :file "crea_collegamenti.vbs" 1468
-call :file "main.py" 8405
-call :file "diagnostica_digidata.py" 31175
+call :file "main.py" 8430
+call :file "diagnostica_digidata.py" 31742
 call :file "avvia.bat" 1405
 call :file "avvia_simulazione.bat" 372
 call :file "diagnostica.bat" 2415
 call :file "raccogli_risultati.bat" 6211
-call :file "README.md" 70045
-call :file "GUIDA_RAPIDA.txt" 2739
-call :file "GUIDA_COMPLETA.txt" 18887
+call :file "README.md" 72745
+call :file "GUIDA_RAPIDA.txt" 2726
+call :file "GUIDA_COMPLETA.txt" 19649
+call :file "GUIDA_UTENTE.txt" 15676
 call :file "config.ini" ""
 call :file "dlive\__init__.py" 0
-call :file "dlive\acquisizione.py" 24716
+call :file "dlive\acquisizione.py" 33627
 call :file "dlive\compat.py" 1871
-call :file "dlive\config.py" 17156
+call :file "dlive\config.py" 19985
+call :file "dlive\conversione.py" 5668
+call :file "dlive\csvoperatore.py" 4685
 call :file "dlive\filters.py" 17791
-call :file "dlive\gui.py" 62634
+call :file "dlive\gui.py" 91366
 call :file "dlive\lpf8.py" 6192
-call :file "dlive\offset.py" 2234
+call :file "dlive\offset.py" 5073
 call :file "dlive\pacchetto.py" 5130
-call :file "dlive\recorder.py" 12792
+call :file "dlive\recorder.py" 21366
 call :file "dlive\registro.py" 1468
-call :file "dlive\rilevamento.py" 20691
+call :file "dlive\rilevamento.py" 21609
 call :file "dlive\scala.py" 7613
 call :file "dlive\sysinfo.py" 6857
 call :file "dlive\verifica_numpy.py" 2495
 call :file "dlive\versione.py" 139
-call :file "dlive\wcpfile.py" 24584
-call :file "dlive\winwcp_impostazioni.py" 18951
+call :file "dlive\wcpfile.py" 27850
+call :file "dlive\winwcp_impostazioni.py" 28538
 call :file "dlive\devices\__init__.py" 0
 call :file "dlive\devices\axdd132x.py" 14262
 call :file "dlive\devices\base.py" 1992

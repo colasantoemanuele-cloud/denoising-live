@@ -9,12 +9,12 @@ import time
 import pytest
 
 from conftest import richiede_display_virtuale
-from dlive import config, filters, offset, registro, wcpfile
+from dlive import config, conversione, filters, offset, registro, wcpfile
 from dlive.acquisizione import Sessione
 from dlive.devices.base import Blocco, Dispositivo
 
 PAR = filters.ParametriFiltro("bessel", 4, 5.0, [50.0])
-MV = 10.0 / 32677 / 0.001          # mV per conteggio (0,306)
+MV = conversione.unita_per_bit(10.0, 0.001)     # mV per conteggio come WinWCP 5.1.6 (0,306)
 
 
 class Sorgente(Dispositivo):
@@ -128,7 +128,7 @@ def test_unita_e_conteggi():
     assert offset.in_conteggi(10.0, cal) * MV == pytest.approx(10.0)
     cal["yg"] = 0.01                                # LPF-8 con guadagno 10
     assert offset.in_conteggi(10.0, cal) * MV / 10.0 == pytest.approx(10.0)
-    assert offset.in_conteggi(10.0, dict(cal, unita="V", yg=1.0)) == pytest.approx(0.01 * 3267.7)
+    assert offset.in_conteggi(10.0, dict(cal, unita="V", yg=1.0)) == pytest.approx(0.01 * 3267.8)
     assert offset.in_conteggi(10.0, dict(cal, unita="pA")) is None
 
 
@@ -162,7 +162,7 @@ def test_offset_zero_identico_a_prima(cartella, percorso):
     s, r, f, meta, filt = _registra(cartella, dati, 0.0)
     y, dec = _offline(dati)
     assert r == dati and f == dec
-    assert s.grafico.ultimo_filtrato == y[-1] * (10.0 / (32677 * 0.001))
+    assert s.grafico.ultimo_filtrato == y[-1] * MV
     assert "offset" not in filt.hdr["ID"]
 
 
@@ -302,7 +302,7 @@ def test_gui_offset_frecce_virgola_azzera(finestra, tmp_path, monkeypatch):
         app.applica_offset()
         assert app.var_offset.get() == "2,5"
     assert len(err) == 3 and app.cfg["calibrazione.offset_mv"] == 2.5
-    assert app.lbl_offset.cget("text") == "in uso: +2,5 mV"
+    assert app.lbl_offset.cget("text") == "in uso: +2,5 mV, guad. 1,000"
     app.chiudi_senza_conferma()                  # il salvataggio rimandato non si perde
     assert config.carica_o_crea(str(tmp_path / "config.ini"))["calibrazione.offset_mv"] == 2.5
 

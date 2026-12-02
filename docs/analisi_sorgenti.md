@@ -105,15 +105,16 @@ La DLL finta (`dlive/devices/dd132x_finto.py`) ora registra `uChunksPerSecond` r
   JSON). **Già giusto**.
 * Conversione in unità: nel codice di WinWCP `scala = |range del record| / (YG · (ADCMAX + 1))`
   (`WCPFile`:2764, 3233), nella **guida** `y = Vmax / (ADCmax · YG) · y_adc` (p. 165) e così in
-  `neo` e nel programma. Differenza: 1/32 678 = **0,003 %** (meno di un conteggio a fondo scala).
-  **Motivato, non cambiato**: i file salvano i conteggi della scheda (WinWCP applica la propria
-  scala quando li apre, quindi sui file non cambia nulla) e il filtrato torna in conteggi con la
-  stessa scala usata in ingresso; cambia solo il valore in mV mostrato dal vivo, di 3 µV su
-  100 mV. Nota: il fondo scala vero della 1322A è ±32 768 conteggi = ±10 V, quindi sia WinWCP
+  `neo` e, fino alla versione 2026-12-01, nel programma. Differenza: 1/32 678 = **0,003 %**
+  (meno di un conteggio a fondo scala). **Dalla versione 2026-12-02 il programma usa la formula
+  del codice** (sezione H): i file non cambiano (salvano i conteggi della scheda), cambia di
+  3 µV su 100 mV il valore mostrato dal vivo. Nota: il fondo scala vero della 1322A è ±32 768 conteggi = ±10 V, quindi sia WinWCP
   sia il programma mostrano mV più alti dello 0,27 % del vero, **in modo identico**.
-* Il **guadagno** del canale (campo GAIN della tabella dei canali) WinWCP lo mette nel range del
-  record (`range = 10 V / GAIN`, `REC`:1500-1502), non in `YG` (`REC`:1071). Il programma usa
-  `yg = V/unità × guadagno` con range 10 V: in WinWCP i valori sono identici (B).
+* Il **guadagno** del canale WinWCP lo mette nel range del record (`range = 10 V / GAIN`,
+  `REC`:1551-1552), non in `YG` (`REC`:1071). Il programma scrive `YG = V/unità × guadagno` con
+  range 10 V: in WinWCP i valori sono identici (B). **Correzione (sezione H)**: quel guadagno non
+  è il `GAIN` di `lab interface settings.xml`, ma quello che restituisce l'amplificatore (1 senza
+  amplificatore).
 
 ### A.5 Errori
 
@@ -328,14 +329,60 @@ informazioni arrivano da un oggetto "ambiente": i test usano un ambiente finto
 | WinWCP in esecuzione | Toolhelp32 (`winwcp.exe`, `winedr.exe`, `axoscope.exe`, `clampex.exe`) | — | `winwcp.exe` aperto |
 | orologio | AVVISO se l'anno è prima del 2016 (§ 0) | — | 2008 |
 
+## H. Scala di lettura: la formula esatta di WinWCP 5.1.6 (versione 2026-12-02)
+
+Sorgenti: WinWCPXE, commit `428d2cb` "V5.1.6 on web site" (16/03/2016); SESComponentsXE
+`b8ccb36` dello stesso giorno.
+
+* `dd1320.pas`:457-465 (Digidata 132x): un solo range, `ADCVoltageRanges[0] := 10.0`;
+  `ADCMinValue := -32678`, `ADCMaxValue := -ADCMinValue - 1` = **32677**. Il range del canale
+  è limitato a quelli della scheda: sempre 10 V.
+* `SESLabIO.pas`:3373-3407 (`SetADCChannelVoltsPerUnits`, `SetADCChannelGain`):
+  `UnitsPerBit := Range / (VoltsPerUnit × Gain × (ADCMaxValue + 1))`, tutto in **Single**;
+  `VoltsPerUnit` = 0 o `Gain` = 0 diventano 1.
+* `REC.PAS`:1523-1552 (`UpdateChannelSettings`, chiamata a ogni giro del timer in attesa e a
+  ogni sweep salvato): `Amplifier.GetChannelSettings(ch, Name, Units, VPU, Gain)` e poi
+  `ADCChannelVoltsPerUnit := VPU`, `ADCChannelGain := Gain`. Quindi **conta quello che dice
+  l'amplificatore**, non il `GAIN` salvato in `lab interface settings.xml`.
+* `AmpModule.pas`:2809 (`GetChannelSettings`), amplificatore del canale
+  `AmpNumberOfChannel(ch) = ch div 2` (Triton: 0), al massimo 4:
+  * `amNone` (0, `GetNoneChannelSettings`, :3180-3205): V/unità = `VOLTSPERUNIT` del canale
+    (XML), **Gain = 1**;
+  * `amManual` (15, :3220): V/unità = `PRIMARYCHANNELSCALEFACTORX1GAIN` di
+    `amplifier settings.xml`, Gain = fattore attuale / fattore a guadagno 1, unità
+    dell'amplificatore (uscita secondaria: chiave `SECONDARYCHANNELSCALEFACTORX1`);
+  * gli altri tipi leggono il guadagno dal telegrafo dello strumento: il programma usa l'ultimo
+    salvato nel file e avvisa.
+* Valore mostrato = (conteggi − `ZEROLEVEL`) × `UnitsPerBit`. `ZEROAT` ("zero dal record") non è
+  salvato nell'XML (riga commentata): se in WinWCP è attivo, lo zero è la media di un tratto di
+  ogni sweep, che non si può importare.
+
+Quindi, per la 1322A: **valore = (conteggi − YZ) × 10 / (V/unità × guadagno × 32678)**, con il
+fattore arrotondato a Single (`dlive/conversione.py`).
+
+**Prima (fino al 2026-12-01)**: `(conteggi − YZ) × 10 / (32677 × V/unità × GAIN dell'XML)`.
+Differenze: (1) **proporzionale** 1/32 678 = 0,0031 % (3 µV su 100 mV), invisibile; (2) il
+`GAIN` dell'XML moltiplicava la scala anche senza amplificatore, dove WinWCP lo ignora: conta
+solo se è diverso da 1 (nei file del laboratorio è 1). **Nessuna differenza fissa** nella
+formula: un piccolo errore **costante** rispetto a WinWCP viene dallo zero, cioè da `ZEROLEVEL`
+non importato (impostazioni di WinWCP rifiutate o `impostazioni_winwcp = ignora`) o da WinWCP in
+modalità "zero dal record"; si corregge con l'offset.
+
+**Cosa è cambiato**: formula e Single come sopra (`conversione.py`, usata da schermo, offset,
+diagnostica e CSV); `proposta()` segue `GetChannelSettings` e legge anche
+`amplifier settings.xml`; nuova voce `[calibrazione] guadagno_canale`; ogni parametro di scala è
+scritto con la sua origine all'avvio (log), nel report della diagnostica (passo 1b) e nel JSON.
+Test: `tests/test_conversione.py` confronta la conversione con un'implementazione di
+riferimento scritta riga per riga dai sorgenti (Single compresi) su tutti i 65 536 conteggi.
+
 ## Riepilogo
 
 **Differenze rispetto a WinWCP trovate e corrette**: `uChunksPerSecond` 20 → 0; `RTIMESECS`
 dalla mezzanotte → dall'avvio di Windows; separatore decimale fisso → quello di Windows; ricerca
 della DLL anche in `C:\WinWCP*`; canale, calibrazione e campionamento ora proposti dalle
 impostazioni di WinWCP; campo LPF-8 limitato ai valori veri, con Bypass e avvisi di aliasing.
-**Motivate e lasciate**: scala ADCMAX invece di ADCMAX+1 (0,003 %, come guida e neo; nessun
-effetto sui file); pausa di 0,5 s tra i due `OpenDevice`; DLL non scaricata alla chiusura;
+**Corretta nella versione 2026-12-02** (H): scala con ADCMAX+1 e Single come il codice di
+WinWCP; il `GAIN` dell'XML non conta senza amplificatore. **Motivate e lasciate**: pausa di 0,5 s tra i due `OpenDevice`; DLL non scaricata alla chiusura;
 rilevamento degli overrun (in più).
 
 **Da verificare in laboratorio** (la diagnostica lo mostra): che con `uChunksPerSecond = 0`

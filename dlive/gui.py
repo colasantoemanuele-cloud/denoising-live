@@ -8,20 +8,32 @@ import time
 import queue
 
 import tkinter as tk
+import tkinter.font
 from tkinter import filedialog, messagebox, ttk
 
 from . import compat
+from . import conversione
 from . import filters
 from . import lpf8
 from . import offset
 from . import registro
 from . import sysinfo
+from . import wcpfile
 from .acquisizione import Sessione
 from .devices.base import ErroreDispositivo
 from .devices.simulated import SimulatedDevice
 from .scala import SCELTE_PERCENTO, Scala
+from .versione import VERSIONE
 
-FINESTRE = [("10 s", 10.0), ("30 s", 30.0), ("2 min", 120.0), ("10 min", 600.0)]
+FINESTRE = [("2 s", 2.0), ("5 s", 5.0), ("10 s", 10.0), ("30 s", 30.0), ("1 min", 60.0), ("2 min", 120.0),
+            ("5 min", 300.0), ("10 min", 600.0)]
+PASSI_TEMPO = {2.0: 0.5, 5.0: 1.0, 10.0: 2.0, 30.0: 5.0, 60.0: 10.0, 120.0: 20.0, 300.0: 60.0, 600.0: 60.0}
+ZOOM_Y = 2.0                     # + e - della scala Y: ingrandisce / riduce di 2 volte
+SPOSTA_Y = 0.25                  # su e giu': un quarto dell'altezza
+SPAN_Y_MIN = 0.1                 # escursione minima mostrata (unita' del canale)
+SPAN_Y_MAX = 100000.0            # e massima
+CENTRO_Y_MAX = 100000.0
+COL_STORICO = "#e07000"
 AGGIORNAMENTI_HZ = (2.0, 5.0, 10.0)
 PRESET_TAGLIO = (1.0, 2.0, 5.0, 10.0)
 COL_GREZZO = "#b8b8b8"
@@ -54,6 +66,17 @@ def fmt_durata(s):
     return "%d:%02d:%02d" % (s // 3600, (s // 60) % 60, s % 60)
 
 
+def fmt_tempo(t, passo=1.0):
+    """Tempo dall'avvio per l'asse del passato: m:ss (con i decimi se il passo
+    e' sotto il secondo)."""
+    t = max(0.0, t)
+    if passo < 1.0:
+        d = int(round(t * 10))
+        return ("%d:%02d,%d" % (d // 600, (d // 10) % 60, d % 10))
+    s = int(round(t))
+    return "%d:%02d" % (s // 60, s % 60)
+
+
 class Grafico(object):
     """Gestisce l'aggregazione in colonne e il disegno sul Canvas.  Margini,
     spessori e testi seguono la scala dell'interfaccia (font DliveAssi)."""
@@ -82,6 +105,8 @@ class Grafico(object):
         self.id_griglia = []
         self._ultimo_ridisegno_assi = None
         self._ultima_riduzione = 0.0
+        self.t_destra = None     # None = in diretta; altrimenti tempo (s) del bordo destro (passato)
+        self.id_storico = None
 
     def _calcola_margini(self):
         px = self.scala.px
@@ -132,6 +157,27 @@ class Grafico(object):
         if len(cols) > self.n_colonne:
             del cols[:len(cols) - self.n_colonne]
 
+    # ------------------------------------------------------------ scala Y a mano
+    def zoom_y(self, fattore):
+        """Escursione Y divisa per 'fattore' attorno al centro (fattore > 1 =
+        ingrandisce).  Restituisce (ymin, ymax) dopo i limiti."""
+        c = (self.ymin + self.ymax) / 2.0
+        span = (self.ymax - self.ymin) / float(fattore)
+        return self._limita_y(c, span)
+
+    def sposta_y(self, verso):
+        """verso +1: la finestra sale (si vedono valori piu' alti), -1 scende."""
+        span = self.ymax - self.ymin
+        c = (self.ymin + self.ymax) / 2.0 + verso * SPOSTA_Y * span
+        return self._limita_y(c, span)
+
+    def _limita_y(self, centro, span):
+        span = min(max(span, SPAN_Y_MIN), SPAN_Y_MAX)
+        centro = min(max(centro, -CENTRO_Y_MAX), CENTRO_Y_MAX)
+        self.auto = False
+        self.ymin, self.ymax = centro - span / 2.0, centro + span / 2.0
+        return self.ymin, self.ymax
+
     def imposta_vista(self, mostra_filtrato):
         """Mostra o nasconde la traccia filtrata senza ridisegnare: le coordinate
         restano sempre aggiornate, quindi ricompare subito e al posto giusto."""
@@ -177,7 +223,7 @@ class Grafico(object):
             ymax = ymin + 1.0
         ky = (y_basso - y_alto) / (ymax - ymin)
         kx = (x1 - x0) / float(max(1, self.n_colonne))
-        chiave = (w, h, round(ymin, 6), round(ymax, 6), self.finestra_s)
+        chiave = (w, h, round(ymin, 6), round(ymax, 6), self.finestra_s, self.t_destra)
         if chiave != self._ultimo_ridisegno_assi:
             self._disegna_assi(ymin, ymax, ky, y_basso)
             self._ultimo_ridisegno_assi = chiave
@@ -245,17 +291,32 @@ class Grafico(object):
         # asse dei tempi (secondi prima di adesso); passo raddoppiato se le
         # scritte non ci stanno
         f = self.finestra_s
-        passo_t = {10.0: 2.0, 30.0: 5.0, 120.0: 20.0, 600.0: 60.0}.get(f, f / 5.0)
-        larg_scritta = fnt.measure("-%g s" % f) * 1.4
+        passo_t = PASSI_TEMPO.get(f, f / 5.0)
+        larg_scritta = fnt.measure("-%g s" % f if self.t_destra is None else "00:00:00") * 1.4
         while passo_t < f and (x1 - x0) * passo_t / f < larg_scritta:
             passo_t *= 2
-        t = 0.0
-        while t <= f + 1e-9:
-            x = x1 - (t / f) * (x1 - x0)
-            self.id_griglia.append(c.create_line(x, y_alto, x, y_basso, fill=COL_GRIGLIA))
-            self.id_griglia.append(c.create_text(x, y_basso + px(3), text="-%g s" % t if t else "ora",
-                                                 anchor="n", font=fnt))
-            t += passo_t
+        if self.t_destra is None:
+            t = 0.0
+            while t <= f + 1e-9:
+                x = x1 - (t / f) * (x1 - x0)
+                self.id_griglia.append(c.create_line(x, y_alto, x, y_basso, fill=COL_GRIGLIA))
+                self.id_griglia.append(c.create_text(x, y_basso + px(3),
+                                                     text=("-%g s" % t).replace(".", ",") if t else "ora",
+                                                     anchor="n", font=fnt))
+                t += passo_t
+        else:
+            # passato: tempi dall'inizio dell'acquisizione (fermi, il grafico non scorre)
+            t_sx = self.t_destra - f
+            t = math.ceil(t_sx / passo_t - 1e-9) * passo_t
+            while t <= self.t_destra + 1e-9:
+                x = x0 + ((t - t_sx) / f) * (x1 - x0)
+                self.id_griglia.append(c.create_line(x, y_alto, x, y_basso, fill=COL_GRIGLIA))
+                self.id_griglia.append(c.create_text(x, y_basso + px(3), text=fmt_tempo(t, passo_t),
+                                                     anchor="n", font=fnt))
+                t += passo_t
+            self.id_griglia.append(c.create_text(
+                (x0 + x1) / 2.0, px(2), anchor="n", fill=COL_STORICO, font=self.scala.font["DliveGrassetto"],
+                text="PASSATO (non in diretta): %s - %s dall'avvio" % (fmt_tempo(t_sx), fmt_tempo(self.t_destra))))
         self.id_griglia.append(c.create_line(x0, y_basso, x1, y_basso, fill="#999999"))
         for i in self.id_griglia:
             c.tag_lower(i)
@@ -451,6 +512,10 @@ class FinestraPrincipale(object):
         self._avviso = None
         self._testo_sorgente = ""
         self.contenitore = None
+        self.storico_fine = None          # None = grafico in diretta; altrimenti n. del secchio al bordo destro
+        self.nome_scelto = None           # (cartella, nome) scelti con "Salva con nome"
+        self._guadagno_dopo = None
+        self._prossimo = ""
         self.par = filters.ParametriFiltro(cfg["filtro.tipo"], cfg["filtro.ordine"],
                                            cfg["filtro.taglio_hz"], cfg.notch(), cfg["filtro.q_notch"])
         root.title("denoising_live - %s" % ("SIMULAZIONE" if modalita == "simulazione" else "DIGIDATA 1322A"))
@@ -461,7 +526,8 @@ class FinestraPrincipale(object):
         self.log.info("Dimensione interfaccia: %s", self.scala.descrizione())
         self._crea_variabili()
         self._costruisci()
-        root.bind("<F2>", lambda ev: self.commuta_filtro())
+        self._collega_tasti()
+        self._aggiorna_prossimo()
         self._aggiorna_pulsanti()
         self._ciclo()
 
@@ -478,6 +544,9 @@ class FinestraPrincipale(object):
         self.var_lpf8 = tk.StringVar(value=lpf8.testo_campo(cfg["lpf8.taglio_hz"]))
         self.var_offset = tk.StringVar(value=offset.testo(cfg["calibrazione.offset_mv"]))
         self._offset_prima = self.var_offset.get()
+        self.var_guadagno = tk.StringVar(value=offset.testo_guadagno(cfg["calibrazione.guadagno"]))
+        self._guadagno_prima = self.var_guadagno.get()
+        self.var_durata = tk.StringVar()
         val0 = cfg["grafico.finestra_s"]
         self.var_finestra = tk.StringVar(value=min(FINESTRE, key=lambda f: abs(f[1] - val0))[0])
         self.var_aggiornamento = tk.StringVar(value=_fmt_hz(cfg["grafico.aggiornamento_hz"]))
@@ -507,7 +576,10 @@ class FinestraPrincipale(object):
         barra.pack(side="top", fill="x")
         self.btn_anteprima = barra.aggiungi(ttk.Button(barra, text="Avvia anteprima", command=self.avvia_anteprima))
         self.btn_reg = barra.aggiungi(ttk.Button(barra, text="Avvia registrazione", command=self.avvia_registrazione))
+        self.btn_pausa = barra.aggiungi(ttk.Button(barra, text="Pausa (F3)", width=13,
+                                                   command=self.pausa_riprendi))
         self.btn_ferma = barra.aggiungi(ttk.Button(barra, text="Ferma", command=self.ferma))
+        barra.aggiungi(ttk.Button(barra, text="Salva con nome... (Ctrl+S)", command=self.salva_con_nome))
         # larghezza fissa: il cambio ON/OFF non sposta gli altri controlli
         self.btn_filtro = barra.aggiungi(tk.Button(barra, command=self.commuta_filtro, width=18, fg="white",
                                                    activeforeground="white", font=fnt["DliveGrassetto"],
@@ -526,21 +598,29 @@ class FinestraPrincipale(object):
             so.bind(ev_, lambda ev: self._ricorda_offset())
         ttk.Button(fo, text="Applica", command=self.applica_offset).pack(side="left", padx=(px(3), 0))
         barra.aggiungi(ttk.Button(barra, text="Azzera offset", command=self.azzera_offset))
-        self.lbl_offset = barra.aggiungi(ttk.Label(barra, width=17, anchor="w", foreground="#555555",
+        # guadagno (errore proporzionale): come l'offset
+        fg_ = barra.aggiungi(ttk.Frame(barra), prima=px(8))
+        ttk.Label(fg_, text="Guadagno").pack(side="left", padx=(0, px(4)))
+        sg = self.spin_guadagno = tk.Spinbox(fg_, from_=offset.GUADAGNO_MIN, to=offset.GUADAGNO_MAX,
+                                             increment=offset.PASSO_GUADAGNO, textvariable=self.var_guadagno,
+                                             width=6)
+        sg.config(command=(sg.register(self._guadagno_freccia), "%d"))
+        sg.pack(side="left")
+        sg.bind("<Return>", lambda ev: self.applica_guadagno())
+        for ev_ in ("<ButtonPress-1>", "<KeyPress-Up>", "<KeyPress-Down>"):
+            sg.bind(ev_, lambda ev: self._ricorda_guadagno())
+        ttk.Button(fg_, text="Applica", command=self.applica_guadagno).pack(side="left", padx=(px(3), 0))
+        barra.aggiungi(ttk.Button(barra, text="Calibra...", command=self.calibra_due_punti))
+        self.lbl_offset = barra.aggiungi(ttk.Label(barra, width=29, anchor="w", foreground="#555555",
                                                    font=fnt["DlivePiccolo"]))
         if self.modalita == "simulazione":
-            barra.aggiungi(ttk.Button(barra, text="Sorgente simulazione...", command=self.scegli_sorgente),
+            barra.aggiungi(ttk.Button(barra, text="Sorgente...", command=self.scegli_sorgente),
                            prima=px(8))
         barra.aggiungi(ttk.Label(barra, text="Marker:"), prima=px(10))
-        e = barra.aggiungi(ttk.Entry(barra, textvariable=self.var_marker, width=22))
+        e = barra.aggiungi(ttk.Entry(barra, textvariable=self.var_marker, width=13))
         e.bind("<Return>", lambda ev: self.aggiungi_marker())
         barra.aggiungi(ttk.Button(barra, text="Aggiungi marker", command=self.aggiungi_marker))
-        barra.aggiungi(ttk.Button(barra, text="Cartella dati...", command=self.scegli_cartella), prima=px(10))
-        barra.aggiungi(ttk.Label(barra, text="Dimensione interfaccia:"), prima=px(10))
-        nomi = self._nomi_dimensione()
-        cbd = barra.aggiungi(ttk.Combobox(barra, textvariable=self.var_dimensione, values=nomi,
-                                          width=max(len(n) for n in nomi), state="readonly"))
-        cbd.bind("<<ComboboxSelected>>", lambda ev: self.cambia_dimensione())
+        barra.aggiungi(ttk.Button(barra, text="Guida (F1)", command=self.apri_guida), prima=px(10))
 
         self.lbl_avviso = tk.Label(cont, text="", bg="#c00000", fg="white", font=fnt["DliveGrassetto"],
                                    anchor="w", justify="left", padx=px(6), pady=px(2))
@@ -554,7 +634,7 @@ class FinestraPrincipale(object):
         stato = RigaAdattabile(stato_cornice, spazio=px(6), margine=px(2))
         stato.pack(fill="x")
         self.campi = {}
-        for nome, larg in (("modalita", 11), ("reg", 13), ("file", 17), ("tempo", 9), ("persi", 9),
+        for nome, larg in (("modalita", 11), ("reg", 13), ("file", 24), ("tempo", 9), ("persi", 9),
                            ("disco", 15), ("sat", 15), ("lpf8", 13), ("calcolo", 11)):
             self.campi[nome] = stato.aggiungi(ttk.Label(stato, text="", width=larg, anchor="w"))
 
@@ -568,8 +648,11 @@ class FinestraPrincipale(object):
         dx.pack(fill="both", expand=True)
         a_capo = fnt["DlivePiccolo"].measure("0") * 34      # larghezza dei testi lunghi
 
-        self.canvas = tk.Canvas(corpo, bg=COL_SFONDO, highlightthickness=0)
-        self.canvas.pack(side="left", fill="both", expand=True)
+        sx = ttk.Frame(corpo)
+        sx.pack(side="left", fill="both", expand=True)
+        self._costruisci_barra_assi(sx)
+        self.canvas = tk.Canvas(sx, bg=COL_SFONDO, highlightthickness=0)
+        self.canvas.pack(side="top", fill="both", expand=True)
         self.canvas.bind("<Configure>", self._ridimensiona)
         self.grafico = Grafico(self.canvas, sc)
 
@@ -624,11 +707,7 @@ class FinestraPrincipale(object):
 
         lf3 = ttk.LabelFrame(dx, text="Grafico", padding=pad_gr)
         lf3.pack(fill="x", pady=px(3))
-        ttk.Label(lf3, text="Finestra").grid(row=0, column=0, sticky="w", padx=(0, px(6)))
-        cbf = ttk.Combobox(lf3, textvariable=self.var_finestra, values=[f[0] for f in FINESTRE],
-                           width=7, state="readonly")
-        cbf.grid(row=0, column=1, columnspan=3, sticky="w", pady=px(1))
-        cbf.bind("<<ComboboxSelected>>", lambda ev: self._cambia_finestra())
+        # la durata mostrata si sceglie nella barra sopra il grafico (Durata - +)
         ttk.Label(lf3, text="Aggiornamento (Hz)").grid(row=1, column=0, sticky="w", padx=(0, px(6)))
         valori = [_fmt_hz(v) for v in AGGIORNAMENTI_HZ]
         if self.var_aggiornamento.get() not in valori:      # valore diverso scritto in config.ini
@@ -637,10 +716,13 @@ class FinestraPrincipale(object):
                            state="readonly")
         cba.grid(row=1, column=1, columnspan=3, sticky="w", pady=px(1))
         cba.bind("<<ComboboxSelected>>", lambda ev: self.cambia_aggiornamento())
-        ttk.Radiobutton(lf3, text="Scala Y automatica", value="auto", variable=self.var_auto,
-                        command=self._cambia_scala).grid(row=2, column=0, columnspan=4, sticky="w")
-        ttk.Radiobutton(lf3, text="Scala Y fissa:", value="fissa", variable=self.var_auto,
-                        command=self._cambia_scala).grid(row=3, column=0, columnspan=4, sticky="w")
+        fr = ttk.Frame(lf3)
+        fr.grid(row=2, column=0, columnspan=4, sticky="w", pady=(px(2), 0))
+        ttk.Label(fr, text="Scala Y").pack(side="left", padx=(0, px(4)))
+        ttk.Radiobutton(fr, text="automatica", value="auto", variable=self.var_auto,
+                        command=self._cambia_scala).pack(side="left")
+        ttk.Radiobutton(fr, text="fissa:", value="fissa", variable=self.var_auto,
+                        command=self._cambia_scala).pack(side="left", padx=(px(4), 0))
         fy = ttk.Frame(lf3)
         fy.grid(row=4, column=0, columnspan=4, sticky="w", padx=(px(20), 0))
         ttk.Label(fy, text="min").pack(side="left")
@@ -654,6 +736,19 @@ class FinestraPrincipale(object):
         self.lbl_legenda = ttk.Label(lf3, foreground="#555555", font=fnt["DlivePiccolo"])
         self.lbl_legenda.grid(row=5, column=0, columnspan=4, sticky="w", pady=(px(4), 0))
 
+        # file e interfaccia (il nome del prossimo file e' nella barra di stato)
+        lf4 = ttk.Frame(dx)
+        lf4.pack(fill="x", pady=(px(4), 0))
+        ttk.Button(lf4, text="Cartella dati...", command=self.scegli_cartella).grid(row=0, column=0, sticky="w")
+        ttk.Button(lf4, text="Nome automatico", command=self.nome_automatico).grid(row=0, column=1, sticky="w",
+                                                                                padx=(px(4), 0))
+        ttk.Label(lf4, text="Dimensione").grid(row=1, column=0, sticky="w", pady=(px(3), 0))
+        nomi = self._nomi_dimensione()
+        cbd = ttk.Combobox(lf4, textvariable=self.var_dimensione, values=nomi,
+                           width=max(len(n) for n in nomi), state="readonly")
+        cbd.grid(row=1, column=1, sticky="w", padx=(px(4), 0), pady=(px(3), 0))
+        cbd.bind("<<ComboboxSelected>>", lambda ev: self.cambia_dimensione())
+
         self.lbl_sorgente = ttk.Label(dx, text=self._testo_sorgente, wraplength=a_capo, foreground="#333333",
                                       font=fnt["DlivePiccolo"])
         self.lbl_sorgente.pack(fill="x", pady=(px(6), 0))
@@ -661,9 +756,45 @@ class FinestraPrincipale(object):
         if self._avviso is not None:
             self.mostra_avviso(*self._avviso)
         self._aggiorna_info_filtro()
-        self._mostra_offset()
+        self._mostra_guadagno()
         self._applica_vista()
         self._cambia_scala()
+        self._mostra_storico()
+
+    def _costruisci_barra_assi(self, master):
+        """Seconda barra, sopra il grafico: scala Y, durata, passato."""
+        px = self.scala.px
+        b = self.barra_assi = RigaAdattabile(master, spazio=px(2), margine=px(2))
+        b.pack(side="top", fill="x")
+
+        # pulsanti piccoli (tk, non ttk) perche' la barra stia su una riga a 1024 x 768;
+        # tra parentesi il tasto (+ e - sono gia' il tasto)
+        piccolo = self.scala.font["DlivePiccolo"]
+
+        def pulsante(testo, comando, prima=0):
+            return b.aggiungi(tk.Button(b, text=testo, command=comando, takefocus=0, padx=px(3), pady=0,
+                                        font=piccolo), prima=prima)
+
+        def scritta(testo, prima=0, **kw):
+            return b.aggiungi(ttk.Label(b, text=testo, font=piccolo, **kw), prima=prima)
+        scritta("Scala Y")
+        pulsante(" + ", lambda: self.zoom_y(ZOOM_Y))
+        pulsante(" - ", lambda: self.zoom_y(1.0 / ZOOM_Y))
+        pulsante(u"\u25b2 (\u2191)", lambda: self.sposta_y(1))
+        pulsante(u"\u25bc (\u2193)", lambda: self.sposta_y(-1))
+        pulsante("Auto (A)", self.scala_auto)
+        scritta("Durata", px(8))
+        pulsante("- (Ctrl -)", lambda: self.cambia_durata(-1))
+        scritta("", textvariable=self.var_durata, width=6, anchor="center")
+        pulsante("+ (Ctrl +)", lambda: self.cambia_durata(1))
+        scritta("Passato", px(8))
+        pulsante(u"\u25c4 (\u2190)", lambda: self.scorri(-1))
+        pulsante(u"\u25ba (\u2192)", lambda: self.scorri(1))
+        # sempre presente (la barra non si sposta): grigio "In diretta", arancione nel passato
+        self.btn_live = tk.Button(b, text="Torna al live (Fine)", command=self.torna_al_live, width=18,
+                                  font=piccolo, takefocus=0, padx=px(2), pady=0)
+        b.aggiungi(self.btn_live, prima=px(10))
+        self.var_durata.set(self.var_finestra.get())
 
     def _ricostruisci_finestra(self):
         """Ricrea tutti i controlli con la nuova dimensione (le impostazioni e
@@ -707,7 +838,113 @@ class FinestraPrincipale(object):
         return 30.0
 
     def _cambia_finestra(self):
+        self.var_durata.set(self.var_finestra.get())
         self._ricostruisci_grafico()
+
+    # ------------------------------------------------ tasti e assi del grafico
+    def _collega_tasti(self):
+        r = self.root
+        tasti = [("<F1>", self.apri_guida), ("<F2>", self.commuta_filtro), ("<F3>", self.pausa_riprendi),
+                 ("<Control-s>", self.salva_con_nome), ("<Control-S>", self.salva_con_nome)]
+        # tasti del grafico: non quando si scrive in un campo (offset, marker...)
+        grafico = [("<plus>", lambda: self.zoom_y(ZOOM_Y)), ("<KP_Add>", lambda: self.zoom_y(ZOOM_Y)),
+                   ("<minus>", lambda: self.zoom_y(1.0 / ZOOM_Y)),
+                   ("<KP_Subtract>", lambda: self.zoom_y(1.0 / ZOOM_Y)),
+                   ("<Up>", lambda: self.sposta_y(1)), ("<Down>", lambda: self.sposta_y(-1)),
+                   ("<a>", self.scala_auto), ("<A>", self.scala_auto),
+                   ("<Control-plus>", lambda: self.cambia_durata(1)),
+                   ("<Control-KP_Add>", lambda: self.cambia_durata(1)),
+                   ("<Control-minus>", lambda: self.cambia_durata(-1)),
+                   ("<Control-KP_Subtract>", lambda: self.cambia_durata(-1)),
+                   ("<Left>", lambda: self.scorri(-1)), ("<Right>", lambda: self.scorri(1)),
+                   ("<End>", self.torna_al_live), ("<KP_End>", self.torna_al_live)]
+        for seq, f in tasti:
+            r.bind(seq, lambda ev, f=f: (f(), "break")[1])
+        for seq, f in grafico:
+            r.bind(seq, lambda ev, f=f: None if self._in_un_campo(ev) else (f(), "break")[1])
+
+    def _in_un_campo(self, ev):
+        """True se il tasto e' per un campo di testo, una casella o un cursore."""
+        w = ev.widget
+        try:
+            classe = w.winfo_class()
+        except Exception:
+            return False
+        return classe in ("Entry", "TEntry", "Spinbox", "TSpinbox", "TCombobox", "Text", "Scale", "TScale",
+                          "Listbox")
+
+    def zoom_y(self, fattore):
+        self._scala_a_mano(self.grafico.zoom_y(fattore))
+
+    def sposta_y(self, verso):
+        self._scala_a_mano(self.grafico.sposta_y(verso))
+
+    def _scala_a_mano(self, limiti):
+        """+, -, su e giu' passano alla scala Y fissa con i nuovi limiti."""
+        lo, hi = limiti
+        cifre = 0 if hi - lo >= 20 else (1 if hi - lo >= 2 else 2)
+        self.var_ymin.set(fmt_it(lo, cifre))
+        self.var_ymax.set(fmt_it(hi, cifre))
+        self.var_auto.set("fissa")
+        self.grafico._ultimo_ridisegno_assi = None
+        self.grafico.disegna()
+
+    def scala_auto(self):
+        self.var_auto.set("auto")
+        self._cambia_scala()
+
+    def cambia_durata(self, verso):
+        valori = [v for _, v in FINESTRE]
+        f = self._finestra_s()
+        i = valori.index(f) if f in valori else 3
+        i = min(max(i + verso, 0), len(valori) - 1)
+        self.var_finestra.set(FINESTRE[i][0])
+        self._cambia_finestra()
+
+    def _n_secchi_finestra(self, buf):
+        g = self.grafico
+        return int(math.ceil(self._finestra_s() / buf.dt_secchio / g.secchi_per_colonna)) * g.secchi_per_colonna
+
+    def scorri(self, verso):
+        """Indietro (-1) o avanti (+1) di mezza finestra nel passato in memoria;
+        l'acquisizione e la registrazione continuano."""
+        s = self.sessione
+        buf = s.grafico if s is not None else None
+        if buf is None:
+            return
+        n = self._n_secchi_finestra(buf)
+        passo = max(1, n // 2)
+        ora = buf.contatore
+        primo = buf.primo_disponibile()
+        fine = self.storico_fine if self.storico_fine is not None else ora
+        fine += verso * passo
+        if fine >= ora:
+            self.torna_al_live()
+            return
+        fine = max(fine, min(ora, primo + n))        # non oltre il dato piu' vecchio in memoria
+        if fine >= ora:
+            return                                   # meno di una finestra in memoria: niente passato
+        if self.storico_fine is None:
+            self.log.info("Grafico: si guarda il passato (l'acquisizione continua)")
+        self.storico_fine = fine
+        self._ricostruisci_grafico()
+        self._mostra_storico()
+
+    def torna_al_live(self):
+        if self.storico_fine is None:
+            return
+        self.storico_fine = None
+        self.log.info("Grafico: di nuovo in diretta")
+        self._ricostruisci_grafico()
+        self._mostra_storico()
+
+    def _mostra_storico(self):
+        if self.storico_fine is None:
+            self.btn_live.config(text="In diretta", bg="#d9d9d9", fg="#555555", activebackground="#d9d9d9",
+                                 activeforeground="#555555", state="disabled", relief="flat")
+        else:
+            self.btn_live.config(text="Torna al live (Fine)", bg=COL_STORICO, fg="white", state="normal",
+                                 activebackground=COL_STORICO, activeforeground="white", relief="raised")
 
     def cambia_aggiornamento(self, valore=None):
         """Aggiornamenti del grafico al secondo: effetto al prossimo giro di
@@ -730,11 +967,23 @@ class FinestraPrincipale(object):
         g = self.grafico
         buf = self.sessione.grafico if self.sessione is not None else None
         g.configura(self._finestra_s(), buf.dt_secchio if buf is not None else 0.01)
-        if buf is not None:
-            n_secchi = int(self._finestra_s() / buf.dt_secchio) + g.secchi_per_colonna
-            c, secchi = buf.preleva(buf.contatore - n_secchi)
-            self.contatore = c
-            g.aggiungi_secchi(secchi)
+        if buf is None:
+            self.storico_fine = None
+        if self.storico_fine is not None:
+            # passato: secchi fino al bordo destro scelto, il grafico resta fermo
+            n = self._n_secchi_finestra(buf)
+            primo = buf.primo_disponibile()
+            if self.storico_fine - n < primo:          # i dati piu' vecchi sono gia' usciti dalla memoria
+                self.storico_fine = min(buf.contatore, primo + n)
+            g.t_destra = self.storico_fine * buf.dt_secchio
+            g.aggiungi_secchi(buf.intervallo(self.storico_fine - n, self.storico_fine))
+        else:
+            g.t_destra = None
+            if buf is not None:
+                n_secchi = int(self._finestra_s() / buf.dt_secchio) + g.secchi_per_colonna
+                c, secchi = buf.preleva(buf.contatore - n_secchi)
+                self.contatore = c
+                g.aggiungi_secchi(secchi)
         g.disegna()
 
     def _cambia_scala(self):
@@ -757,15 +1006,19 @@ class FinestraPrincipale(object):
 
     # -------------------------------------------------- filtro ON/OFF a schermo
     def commuta_filtro(self):
-        """Solo la vista: il filtro e il salvataggio non cambiano."""
+        """Solo la vista: il filtro e il salvataggio non cambiano (il CSV
+        registra il cambio)."""
         self.filtro_visibile = not self.filtro_visibile
         self._applica_vista()
         s = self.sessione
-        if s is None or not s.in_corso:     # fermo: nessun disegno in arrivo
+        if s is None or not s.in_corso or self.storico_fine is not None:     # nessun disegno in arrivo
             self.grafico.disegna()
-        t = "filtro a schermo %s (%s)" % ("ON" if self.filtro_visibile else "OFF",
-                                          time.strftime("%d/%m/%Y %H:%M:%S"))
-        self.log.info("Cambio vista: %s; si salvano sempre grezzo e filtrato", t)
+        if s is not None and s.in_corso:
+            s.imposta_vista(self.filtro_visibile)       # lo scrive nel log, nel JSON e nel CSV
+        else:
+            t = "filtro a schermo %s (%s)" % ("ON" if self.filtro_visibile else "OFF",
+                                              time.strftime("%d/%m/%Y %H:%M:%S"))
+            self.log.info("Cambio vista: %s; si salvano sempre grezzo e filtrato", t)
 
     def _applica_vista(self):
         on = self.filtro_visibile
@@ -833,7 +1086,71 @@ class FinestraPrincipale(object):
         v = self.cfg["calibrazione.offset_mv"]
         self.var_offset.set(offset.testo(v))
         self._ricorda_offset()
-        self.lbl_offset.config(text="in uso: %s mV" % offset.testo(v, True))
+        self.lbl_offset.config(text="in uso: %s mV, guad. %s" % (
+            offset.testo(v, True), offset.testo_guadagno(self.cfg["calibrazione.guadagno"])))
+
+    # ------------------------------------------------- guadagno e calibrazione
+    def _ricorda_guadagno(self):
+        self._guadagno_prima = self.var_guadagno.get()
+
+    def _guadagno_freccia(self, verso):
+        try:
+            v = offset.leggi_guadagno(self._guadagno_prima)
+        except ValueError:
+            v = self.cfg["calibrazione.guadagno"]
+        self.imposta_guadagno(offset.passo_guadagno(v, 1 if verso == "up" else -1))
+
+    def applica_guadagno(self):
+        try:
+            v = offset.leggi_guadagno(self.var_guadagno.get())
+        except ValueError:
+            messagebox.showerror("Guadagno", "Guadagno non valido: un numero con la virgola o il punto "
+                                 "(es. 1,002), da %s a %s." % (offset.testo_guadagno(offset.GUADAGNO_MIN),
+                                                             offset.testo_guadagno(offset.GUADAGNO_MAX)))
+            self._mostra_guadagno()
+            return
+        self.imposta_guadagno(v)
+
+    def imposta_guadagno(self, v):
+        prima = self.cfg["calibrazione.guadagno"]
+        self.cfg.imposta("calibrazione.guadagno", v)
+        self._mostra_guadagno()
+        if v == prima:
+            return
+        if self.sessione is not None and self.sessione.in_corso:
+            self.sessione.imposta_guadagno(v)       # lo scrive nel log (e nel JSON e nel CSV)
+        else:
+            self.log.info("Cambio guadagno: %s -> %s", offset.testo_guadagno(prima), offset.testo_guadagno(v))
+        if self._guadagno_dopo is not None:
+            self.root.after_cancel(self._guadagno_dopo)
+        self._guadagno_dopo = self.root.after(500, self._salva_guadagno)
+
+    def _salva_guadagno(self):
+        self._guadagno_dopo = None
+        self._salva_config()
+
+    def _mostra_guadagno(self):
+        self.var_guadagno.set(offset.testo_guadagno(self.cfg["calibrazione.guadagno"]))
+        self._ricorda_guadagno()
+        self._mostra_offset()
+
+    def calibra_due_punti(self):
+        s = self.sessione
+        if s is None or not s.in_corso:
+            messagebox.showinfo("Calibra a due punti", "Avviare prima l'anteprima: la calibrazione legge il "
+                                "segnale dal vivo.")
+            return
+        if (s.cal or {}).get("unita", "mV") != "mV":
+            messagebox.showinfo("Calibra a due punti", "Il canale e' in %s: la calibrazione a due punti e' "
+                                "solo per i canali in mV." % s.cal.get("unita"))
+            return
+        DialogoCalibrazione(self.root, self, self.scala)
+
+    def applica_calibrazione(self, g, off):
+        self.log.info("Calibrazione a due punti applicata: guadagno %s, offset %s mV",
+                      offset.testo_guadagno(g), offset.testo(off, True))
+        self.imposta_guadagno(g)
+        self.imposta_offset(off)
 
     def _taglio_mosso(self, valore):
         # applica dopo una breve pausa del cursore (effetto immediato senza
@@ -962,6 +1279,103 @@ class FinestraPrincipale(object):
             self.cfg.imposta("generale.cartella_dati", d)
             self._salva_config()
             self.log.info("Cartella dati: %s", d)
+            if self.nome_scelto is not None:
+                self.nome_scelto = (d, self.nome_scelto[1])
+            self._aggiorna_prossimo()
+
+    # ------------------------------------------------------- salva con nome
+    def salva_con_nome(self):
+        """Cartella e nome della prossima registrazione: nome_raw.wcp,
+        nome_filt.wcp, nome.json e nome.csv.  Mai sovrascrivere."""
+        reg_in_corso = self.sessione is not None and self.sessione.reg is not None
+        cartella = self.nome_scelto[0] if self.nome_scelto else self._cartella_dati()
+        iniziale = self.nome_scelto[1] if self.nome_scelto else ""
+        while True:
+            opzioni = dict(parent=self.root, title="Salva con nome (prossima registrazione)",
+                           initialdir=cartella, initialfile=iniziale,
+                           filetypes=[("Registrazione (nome senza estensione)", "*")])
+            try:
+                scelto = filedialog.asksaveasfilename(confirmoverwrite=False, **opzioni)
+            except tk.TclError:                       # Tk senza l'opzione: si controlla comunque sotto
+                scelto = filedialog.asksaveasfilename(**opzioni)
+            if not scelto:
+                return False
+            cartella = os.path.dirname(scelto) or cartella
+            nome = wcpfile.pulisci_nome_scelto(scelto)
+            if not nome:
+                messagebox.showerror("Salva con nome", "Nome non valido: niente cartelle, estensioni o "
+                                     "caratteri come \\ / : * ? \" < > |.")
+                iniziale = ""
+                continue
+            esistenti = wcpfile.file_esistenti(cartella, nome)
+            if not esistenti:
+                break
+            libero = wcpfile.nome_libero(cartella, nome)
+            r = messagebox.askyesnocancel(
+                "Salva con nome", "Esiste gia' una registrazione con questo nome:\n%s\n\nI file non vengono "
+                "mai sovrascritti.\n\nSi' = usare il nome %s\nNo = scegliere un altro nome\n"
+                "Annulla = lasciare tutto com'era" % (", ".join(esistenti), libero))
+            if r is None:
+                return False
+            if r:
+                nome = libero
+                break
+            iniziale = nome
+        self.nome_scelto = (cartella, nome)
+        if os.path.normcase(os.path.abspath(cartella)) != os.path.normcase(self._cartella_dati()):
+            self.cfg.imposta("generale.cartella_dati", cartella)
+            self._salva_config()
+        self.log.info("Salva con nome: prossima registrazione '%s' in %s", nome, cartella)
+        self._aggiorna_prossimo()
+        if reg_in_corso:
+            messagebox.showinfo("Salva con nome", "La registrazione in corso continua con il suo nome; "
+                                "'%s' vale per la prossima." % nome)
+        return True
+
+    def nome_automatico(self):
+        if self.nome_scelto is not None:
+            self.log.info("Salva con nome: si torna al nome automatico")
+        self.nome_scelto = None
+        self._aggiorna_prossimo()
+
+    def _nome_prossimo(self):
+        """(cartella, nome base, scelto?) della prossima registrazione."""
+        if self.nome_scelto is not None:
+            cartella, nome = self.nome_scelto
+            return cartella, wcpfile.nome_libero(cartella, nome), True
+        cartella = self._cartella_dati()
+        return cartella, wcpfile.nome_base_libero(cartella), False
+
+    def _aggiorna_prossimo(self):
+        """Nome della prossima registrazione, nella barra di stato quando non si
+        registra ("Prossimo: ..."); si ricalcola solo dopo una scelta o una
+        registrazione (niente accessi al disco a ogni giro)."""
+        try:
+            cartella, nome, scelto = self._nome_prossimo()
+            self._prossimo = "Prossimo: %s%s" % (nome, "" if scelto else " (auto)")
+            self._prossimo_dove = cartella
+        except Exception:
+            self._prossimo = "Prossimo: ?"
+        if getattr(self, "campi", None):
+            s = self.sessione
+            if s is None or s.reg is None:
+                self.campi["file"].config(text=self._prossimo)
+
+    # -------------------------------------------------------------- guida
+    def apri_guida(self):
+        percorso = os.path.join(self.cartella_programma, "GUIDA_UTENTE.txt")
+        if not os.path.isfile(percorso):
+            messagebox.showerror("Guida", "Guida non trovata: %s" % percorso)
+            return
+        self.log.info("Aperta la guida %s", percorso)
+        if os.name == "nt":
+            try:
+                import subprocess
+                subprocess.Popen(["notepad.exe", percorso])
+                return
+            except Exception:
+                self.log.exception("Blocco note non avviato: guida in una finestra")
+        FinestraGuida(self.root, percorso, self.scala)
 
     def _cartella_dati(self):
         return self.cfg.percorso_assoluto("generale.cartella_dati")
@@ -1025,14 +1439,18 @@ class FinestraPrincipale(object):
                         {"cartella": self._cartella_dati(),
                          "fs_salvataggio": c["salvataggio.frequenza_salvataggio_hz"],
                          "durata_record_s": c["salvataggio.durata_record_s"],
-                         "separatore": c.separatore()},
+                         "separatore": c.separatore(),
+                         "csv": (dict(zip(("separatore", "decimale"), c.formato_csv()))
+                                 if c["salvataggio.csv"] else None),
+                         "versione": VERSIONE},
                         lpf8_taglio=self._lpf8() if self._lpf8() is not None else c["lpf8.taglio_hz"], lpf8_guadagno=c["lpf8.guadagno"],
                         soglia_saturazione=c["filtro.soglia_saturazione"],
                         soglia_picchi_unita=c["filtro.soglia_picchi_mv"],
                         durata_max_picco_s=c["filtro.durata_max_picco_ms"] / 1000.0,
                         intervallo_scrittura=c["salvataggio.intervallo_scrittura_s"],
                         spazio_minimo_mb=c["generale.spazio_minimo_mb"],
-                        offset_mv=c["calibrazione.offset_mv"])
+                        offset_mv=c["calibrazione.offset_mv"], guadagno=c["calibrazione.guadagno"],
+                        filtro_visibile=self.filtro_visibile)
 
     def avvia_anteprima(self):
         if self.sessione is not None and self.sessione.in_corso:
@@ -1070,7 +1488,7 @@ class FinestraPrincipale(object):
         self._aggiorna_info_filtro()
 
     def avvia_registrazione(self):
-        cartella = self._cartella_dati()
+        cartella, nome, scelto = self._nome_prossimo()
         libero = sysinfo.spazio_libero_mb(cartella)
         minimo = self.cfg["generale.spazio_minimo_mb"]
         if libero is not None and libero < minimo:
@@ -1092,8 +1510,26 @@ class FinestraPrincipale(object):
             self.avvia_anteprima()
             if self.sessione is None or not self.sessione.in_corso:
                 return
-        self.sessione.avvia_registrazione()
+        if scelto and nome != self.nome_scelto[1]:
+            self.log.info("Salva con nome: '%s' esiste gia', si usa '%s'", self.nome_scelto[1], nome)
+        self.sessione.avvia_registrazione(nome_base=nome if scelto else None, cartella=cartella)
         self._aggiorna_pulsanti()
+
+    def pausa_riprendi(self):
+        """Pausa: acquisizione e grafico continuano, non si scrive nulla.
+        Riprendi: negli stessi file, da un nuovo record."""
+        s = self.sessione
+        reg = s.reg if s is not None else None
+        if reg is None:
+            if s is not None and s._reg_pendente:
+                return
+            messagebox.showinfo("Pausa", "La pausa vale durante una registrazione.")
+            return
+        if reg.in_pausa:
+            if not s._ripresa_pendente:
+                s.riprendi()
+        else:
+            s.pausa()
 
     def ferma(self):
         if self.sessione is None:
@@ -1109,6 +1545,7 @@ class FinestraPrincipale(object):
             self.root.config(cursor="")
         self._svuota_messaggi()
         self._aggiorna_pulsanti()
+        self._aggiorna_prossimo()
 
     def aggiungi_marker(self):
         testo = self.var_marker.get().strip()
@@ -1136,6 +1573,10 @@ class FinestraPrincipale(object):
         self.btn_anteprima.config(state="disabled" if attiva else "normal")
         self.btn_reg.config(state="disabled" if reg else "normal")
         self.btn_ferma.config(state="normal" if attiva else "disabled")
+        reg_vera = attiva and self.sessione.reg is not None
+        pausa = reg_vera and (self.sessione.reg.in_pausa and not self.sessione._ripresa_pendente)
+        self.btn_pausa.config(state="normal" if reg_vera else "disabled",
+                              text="Riprendi (F3)" if pausa else "Pausa (F3)")
 
     def _svuota_messaggi(self):
         if self.sessione is None:
@@ -1181,22 +1622,27 @@ class FinestraPrincipale(object):
             if buf is not self.ultimo_buffer:
                 self.ultimo_buffer = buf
                 self._ricostruisci_grafico()
-            c, nuovi = buf.preleva(self.contatore)
-            self.contatore = c
-            if nuovi:
-                self.grafico.aggiungi_secchi(nuovi)
-                self.grafico.disegna()
+            if self.storico_fine is None:
+                c, nuovi = buf.preleva(self.contatore)
+                self.contatore = c
+                if nuovi:
+                    self.grafico.aggiungi_secchi(nuovi)
+                    self.grafico.disegna()
+            elif self.storico_fine - self._n_secchi_finestra(buf) < buf.primo_disponibile():
+                self._ricostruisci_grafico()        # il passato guardato sta uscendo dalla memoria
             self._mostra_valore()
         st = s.stato() if s is not None else {}
         attiva = bool(st.get("in_corso"))
         self.campi["modalita"].config(text="SIMULAZIONE" if self.modalita == "simulazione" else "DIGIDATA")
-        if attiva and st.get("registrazione"):
+        if attiva and st.get("pausa"):
+            self.campi["reg"].config(text="PAUSA", foreground="#b36b00")
+        elif attiva and st.get("registrazione"):
             self.campi["reg"].config(text="REGISTRAZIONE", foreground="#c00000")
         elif attiva:
             self.campi["reg"].config(text="anteprima", foreground="#006000")
         else:
             self.campi["reg"].config(text="fermo", foreground="#000000")
-        self.campi["file"].config(text=("File: %s" % st["file"]) if st.get("file") else "File: -")
+        self.campi["file"].config(text=("File: %s" % st["file"]) if st.get("file") else self._prossimo)
         tempo = st.get("tempo_reg_s") if st.get("registrazione") else st.get("tempo_s")
         self.campi["tempo"].config(text="t %s" % fmt_durata(tempo or 0))
         persi = st.get("persi", 0)
@@ -1231,6 +1677,9 @@ class FinestraPrincipale(object):
         if self._offset_dopo is not None:
             self.root.after_cancel(self._offset_dopo)
             self._salva_offset()
+        if self._guadagno_dopo is not None:
+            self.root.after_cancel(self._guadagno_dopo)
+            self._salva_guadagno()
         if self._dopo_id is not None:
             try:
                 self.root.after_cancel(self._dopo_id)
@@ -1238,6 +1687,137 @@ class FinestraPrincipale(object):
                 pass
         self.log.info("Finestra chiusa")
         self.root.destroy()
+
+
+class DialogoCalibrazione(object):
+    """Calibrazione a due punti: due valori veri applicati all'ingresso, per
+    ciascuno la media di 2 s del valore letto; si calcolano guadagno e offset e
+    si applicano solo dopo la conferma."""
+
+    def __init__(self, parent, app, scala=None):
+        self.app = app
+        px = scala.px if scala is not None else (lambda n: n)
+        self.letti = [None, None]
+        self.misura_in_corso = None
+        self.risultato = None
+        t = self.top = tk.Toplevel(parent)
+        t.title("Calibra a due punti")
+        t.transient(parent)
+        f = ttk.Frame(t, padding=px(10))
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, justify="left", wraplength=px(460), text=(
+            "Serve solo se il valore letto e' sbagliato in proporzione (errore che cresce con il segnale). "
+            "Per ogni punto: applicare all'ingresso un valore vero noto (per esempio dal calibratore), "
+            "scriverlo e premere Misura (media di %g s). I due valori devono distare almeno %g mV. "
+            "Il risultato si applica solo con Applica." % (offset.SECONDI_MEDIA, offset.DISTANZA_MIN_MV))
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, px(8)))
+        self.var_noto = [tk.StringVar(), tk.StringVar()]
+        self.lbl_letto = []
+        self.btn_misura = []
+        for i in range(2):
+            ttk.Label(f, text="Punto %d: valore vero (mV)" % (i + 1)).grid(row=1 + i, column=0, sticky="w")
+            ttk.Entry(f, textvariable=self.var_noto[i], width=9).grid(row=1 + i, column=1, sticky="w",
+                                                                      padx=px(4), pady=px(2))
+            b = ttk.Button(f, text="Misura", command=lambda i=i: self.misura(i))
+            b.grid(row=1 + i, column=2, padx=px(4))
+            self.btn_misura.append(b)
+            l = ttk.Label(f, text="letto: -", width=22)
+            l.grid(row=1 + i, column=3, sticky="w")
+            self.lbl_letto.append(l)
+        self.lbl_esito = ttk.Label(f, text="", wraplength=px(460), justify="left")
+        self.lbl_esito.grid(row=3, column=0, columnspan=4, sticky="w", pady=px(8))
+        b = ttk.Frame(f)
+        b.grid(row=4, column=0, columnspan=4)
+        self.btn_applica = ttk.Button(b, text="Applica", command=self._applica, state="disabled")
+        self.btn_applica.pack(side="left", padx=px(4))
+        ttk.Button(b, text="Annulla", command=t.destroy).pack(side="left", padx=px(4))
+
+    def misura(self, i):
+        s = self.app.sessione
+        if s is None or not s.in_corso:
+            messagebox.showerror("Calibra a due punti", "L'acquisizione non e' attiva.", parent=self.top)
+            return
+        if self.misura_in_corso is not None:
+            return
+        self.misura_in_corso = i
+        self.letti[i] = None
+        self.risultato = None
+        self.btn_applica.config(state="disabled")
+        for b in self.btn_misura:
+            b.config(state="disabled")
+        self.lbl_letto[i].config(text="misura in corso...")
+        s.misura_media(offset.SECONDI_MEDIA)
+        self.t_inizio = time.time()
+        self.top.after(200, self._attendi)
+
+    def _attendi(self):
+        if not self.top.winfo_exists():
+            return
+        s = self.app.sessione
+        i = self.misura_in_corso
+        v = s.media_risultato if s is not None else None
+        if v is None and time.time() - self.t_inizio < offset.SECONDI_MEDIA + 10.0 and s is not None \
+                and s.in_corso:
+            self.top.after(200, self._attendi)
+            return
+        self.misura_in_corso = None
+        for b in self.btn_misura:
+            b.config(state="normal")
+        if v is None:
+            self.lbl_letto[i].config(text="letto: misura non riuscita")
+            return
+        self.letti[i] = v
+        self.lbl_letto[i].config(text="letto: %s mV" % fmt_it(v, 2))
+        self._calcola()
+
+    def _calcola(self):
+        if None in self.letti:
+            return
+        try:
+            noti = [leggi_float(v.get()) for v in self.var_noto]
+        except ValueError:
+            self.lbl_esito.config(text="Scrivere i due valori veri (mV) e premere di nuovo Misura.",
+                                  foreground="#c00000")
+            return
+        try:
+            g, off = offset.due_punti(noti[0], self.letti[0], noti[1], self.letti[1])
+        except ValueError as e:
+            self.lbl_esito.config(text="Non applicabile: %s." % e, foreground="#c00000")
+            return
+        self.risultato = (g, off)
+        self.lbl_esito.config(foreground="#006000", text=(
+            "Risultato: guadagno %s, offset %s mV (mostrato = letto x guadagno + offset). "
+            "Premere Applica per usarlo; si salva in config.ini." % (offset.testo_guadagno(g),
+                                                                       offset.testo(off, True))))
+        self.btn_applica.config(state="normal")
+
+    def _applica(self):
+        if self.risultato is None:
+            return
+        self.app.applica_calibrazione(*self.risultato)
+        self.top.destroy()
+
+
+class FinestraGuida(object):
+    """Guida in una finestra di testo (Linux; su Windows si usa il Blocco note)."""
+
+    def __init__(self, parent, percorso, scala=None):
+        import io
+        px = scala.px if scala is not None else (lambda n: n)
+        t = self.top = tk.Toplevel(parent)
+        t.title("Guida - %s" % os.path.basename(percorso))
+        sb = ttk.Scrollbar(t)
+        sb.pack(side="right", fill="y")
+        # righe del file gia' di 78 caratteri al massimo: niente a capo automatico
+        alto = max(15, min(40, (t.winfo_screenheight() - px(120)) // max(1, tk.font.nametofont(
+            "TkFixedFont").metrics("linespace"))))
+        self.testo = tk.Text(t, wrap="none", width=80, height=alto, font="TkFixedFont",
+                             yscrollcommand=sb.set, padx=px(8), pady=px(6))
+        self.testo.pack(side="left", fill="both", expand=True)
+        sb.config(command=self.testo.yview)
+        with io.open(percorso, encoding="cp1252", errors="replace") as f:
+            self.testo.insert("1.0", f.read())
+        self.testo.config(state="disabled")
 
 
 class DialogoSorgente(object):

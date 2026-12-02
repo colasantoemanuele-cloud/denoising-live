@@ -364,6 +364,10 @@ class ScrittoreWCP(object):
         self.campioni_totali = 0
         self.persi_memoria = 0
         self.chiuso = False
+        # istante d'inizio dei record: t_base + (numero - numero_base) * durata;
+        # senza pause (numero_base 1, t_base 0) e' (numero - 1) * durata come prima
+        self._numero_base = 1
+        self._t_base = 0.0
         self._f = None
         try:
             # "x": il file NON deve esistere.  Un file gia' presente (una
@@ -437,9 +441,13 @@ class ScrittoreWCP(object):
         self.nr_su_disco = nr
 
     # -- blocco di analisi --------------------------------------------------
+    def inizio_record(self, numero):
+        """Istante d'inizio (s dall'inizio della registrazione) del record numero."""
+        return self._t_base + (numero - self._numero_base) * self.n * self.dt
+
     def blocco_analisi(self, numero, ident=""):
         """numero: 1-based."""
-        t = (numero - 1) * self.n * self.dt
+        t = self.inizio_record(numero)
         parti = [b"ACCEPTED", b"TEST", struct.pack("<fff", float(numero), t, self.dt),
                  struct.pack("<" + "f" * self.nc, *([self.ad] * self.nc))]
         idb = _pulisci_testo(ident or " ", MAX_IDENT).encode("latin-1", "replace")[:MAX_IDENT]
@@ -460,6 +468,34 @@ class ScrittoreWCP(object):
     def numero_record_corrente(self):
         """Numero (1-based) del record in corso di riempimento."""
         return self.record_completi + 1
+
+    def chiudi_record_parziale(self, ident=None):
+        """Chiude il record in corso anche se non e' pieno (pausa): completato con
+        l'ultimo valore di ogni canale, come gli sweep fermati prima in WinWCP, e
+        scritto; il prossimo campione inizia un nuovo record.  ident: testo del
+        record se non ne ha gia' uno (marker).  False se il record era vuoto."""
+        if self.chiuso or self.riempiti == 0:
+            return False
+        if ident is not None and not self.ident_record:
+            self.ident_record = _pulisci_testo(ident, MAX_IDENT)
+        nc = self.nc
+        r = self.riempiti - (self.riempiti % nc)
+        if r <= 0:
+            return False
+        ultimi = self.buf[r - nc:r]
+        mancanti = (self.n * nc - r) // nc
+        if mancanti:
+            self.buf[r:] = ultimi * mancanti
+        self.riempiti = self.n * nc
+        self.sporco = True
+        self._chiudi_record_corrente()
+        return True
+
+    def imposta_inizio_record(self, t):
+        """Istante d'inizio (s) del prossimo record, dopo una pausa (il record in
+        corso deve essere vuoto); i record seguenti proseguono da li'."""
+        self._numero_base = self.record_completi + 1
+        self._t_base = float(t)
 
     def imposta_ident_record(self, testo):
         """Testo (max 16 caratteri) mostrato da WinWCP per il record in corso."""
@@ -619,7 +655,10 @@ def _pulisci_testo(s, lunghezza):
     return s[:lunghezza]
 
 
-def nome_base_libero(cartella, data=None, suffissi=("_raw.wcp", "_filt.wcp", ".json", ".wcp")):
+SUFFISSI_REGISTRAZIONE = ("_raw.wcp", "_filt.wcp", ".json", ".csv", ".wcp")
+
+
+def nome_base_libero(cartella, data=None, suffissi=SUFFISSI_REGISTRAZIONE):
     """Nome base 'AAMMGG_NNN' come WinWCP: indice piu' basso non usato."""
     data = data or datetime.date.today()
     radice = "%02d%02d%02d" % (data.year % 100, data.month, data.day)
@@ -629,3 +668,40 @@ def nome_base_libero(cartella, data=None, suffissi=("_raw.wcp", "_filt.wcp", ".j
         base = "%s_%03d" % (radice, i)
         if not any(os.path.exists(os.path.join(cartella, base + s)) for s in suffissi):
             return base
+
+
+def file_esistenti(cartella, base, suffissi=SUFFISSI_REGISTRAZIONE):
+    """File di una registrazione con questo nome base gia' presenti nella cartella."""
+    return [base + s for s in suffissi if os.path.exists(os.path.join(cartella, base + s))]
+
+
+def nome_libero(cartella, base, suffissi=SUFFISSI_REGISTRAZIONE):
+    """Il nome scelto se nessun suo file esiste gia', altrimenti nome_2, nome_3...
+    (mai sovrascrivere)."""
+    if not file_esistenti(cartella, base, suffissi):
+        return base
+    k = 2
+    while file_esistenti(cartella, "%s_%d" % (base, k), suffissi):
+        k += 1
+    return "%s_%d" % (base, k)
+
+
+def pulisci_nome_scelto(nome):
+    """Nome base da quello scritto nella finestra 'Salva con nome': toglie la
+    cartella e i suffissi dei file di una registrazione (es. 'prova_raw.wcp' ->
+    'prova').  Stringa vuota se non resta nulla di valido."""
+    n = os.path.basename(("%s" % (nome,)).strip())
+    cambiato = True
+    while cambiato:
+        cambiato = False
+        for s in SUFFISSI_REGISTRAZIONE + (".txt",):
+            if n.lower().endswith(s) and len(n) > len(s):
+                n = n[:-len(s)]
+                cambiato = True
+    n = n.strip().rstrip(".")
+    if not n or n.startswith(".") or any(c in n for c in '<>:"/\\|?*') or any(ord(c) < 32 for c in n):
+        return ""
+    riservati = ["CON", "PRN", "AUX", "NUL"] + ["COM%d" % i for i in range(1, 10)] + ["LPT%d" % i for i in range(1, 10)]
+    if n.split(".")[0].upper() in riservati:          # nomi che Windows non accetta
+        return ""
+    return n

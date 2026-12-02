@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Genera GUIDA_RAPIDA.txt e GUIDA_COMPLETA.txt (ASCII, a capo CRLF, righe di al
+"""Genera GUIDA_RAPIDA.txt, GUIDA_COMPLETA.txt e GUIDA_UTENTE.txt (ASCII, a capo CRLF, righe di al
 massimo 78 caratteri: leggibili nel Blocco note di Windows XP) dai rispettivi .md.
 
     python strumenti/genera_guida_txt.py              rigenera
@@ -17,7 +17,10 @@ LARGHEZZA = 78
 
 ASCII = [("à", "a'"), ("è", "e'"), ("é", "e'"), ("ì", "i'"), ("ò", "o'"), ("ù", "u'"),
          ("À", "A'"), ("È", "E'"), ("É", "E'"), ("→", "->"), ("…", "..."), ("–", "-"), ("—", "-"),
-         ("×", "x"), ("“", '"'), ("”", '"'), ("’", "'"), ("‘", "'"), (" ", " ")]
+         ("×", "x"), ("“", '"'), ("”", '"'), ("’", "'"), ("‘", "'"), (" ", " "),
+         # pulsanti e tasti del grafico (GUIDA_UTENTE)
+         ("▲", "^"), ("▼", "v"), ("◄", "<"), ("►", ">"), ("↑", "freccia su"),
+         ("↓", "freccia giu'"), ("←", "<-")]
 
 
 def in_ascii(t):
@@ -106,7 +109,7 @@ def converti(md):
     return testo
 
 
-GUIDE = ("GUIDA_RAPIDA", "GUIDA_COMPLETA")
+GUIDE = ("GUIDA_RAPIDA", "GUIDA_COMPLETA", "GUIDA_UTENTE")
 
 
 def main(argv=None):

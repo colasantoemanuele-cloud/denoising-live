@@ -1,6 +1,6 @@
 # Guida rapida: denoising_live in laboratorio
 
-Avviato una volta col Digidata vero: funziona. Prova completa (diagnostica, file in WinWCP) da fare.
+Prova completa col Digidata vero: da fare.
 Fai i passi in ordine; dopo ogni passo controlla la scritta indicata.
 Alla fine di ogni passo la finestra nera resta aperta: leggi la scritta, poi chiudila.
 
@@ -18,16 +18,17 @@ Alla fine di ogni passo la finestra nera resta aperta: leggi la scritta, poi chi
 4. Sul PC c'è l'icona di WinWCP (desktop o menu Start)? Se no: fermati e scrivimi.
 5. A PC spento accendi prima il Digidata, poi il PC. Tieni WinWCP chiuso.
 6. Copia dalla chiavetta nel disco `C:\` la cartella che contiene `installa.bat`: deve
-   diventare `C:\denoising-live-main`, con `installa.bat` direttamente dentro.
+   diventare `C:\denoising-live-main`, con `installa.bat` dentro.
 7. Lì fai doppio clic su **installa.bat** (2-5 minuti).
    Deve finire con `INSTALLAZIONE COMPLETATA`.
-8. Doppio clic sull'icona **Diagnostica Digidata** (circa 30 secondi).
+8. Doppio clic sull'icona **Diagnostica Digidata** (30 secondi).
    Se chiede `Vuoi usarlo? (S/N)`, scrivi `S` e premi Invio.
    Alla fine deve dire `ESITO: nessun errore`.
 9. Doppio clic sull'icona **denoising_live (Digidata)**, poi premi **Avvia anteprima**:
    nel grafico si muove il segnale.
+   **Filtro ON/OFF** (F2) cambia solo il grafico; si salvano sempre grezzo e filtrato.
    Con l'elettrometro a 0 mV regola **Offset (mV)** finché la lettura coincide; poi prova +50 mV:
-   se lo scarto resta uguale basta l'offset; se cresce è il guadagno: scrivimi. Regolalo prima di registrare: farlo durante lascia un gradino nel filtrato.
+   se lo scarto resta uguale basta l'offset; se cresce è il guadagno: scrivimi. Regolalo prima di registrare (durante lascia un gradino nel filtrato).
 10. Premi **Avvia registrazione**. Dopo 2 minuti scrivi `prova` nella casella
     **Marker** e premi Invio. A 4 minuti premi **Ferma** e conferma. Fai una foto
     dello schermo, poi chiudi il programma.
@@ -39,7 +40,6 @@ Alla fine di ogni passo la finestra nera resta aperta: leggi la scritta, poi chi
 
 ## Se qualcosa va storto
 
-Fai una foto dello schermo (si deve leggere la riga `denoising_live versione ...`),
-doppio clic su **Raccogli risultati** (o
-`raccogli_risultati.bat` nella cartella), manda la cartella e le foto.
-Per i dettagli: GUIDA_COMPLETA.
+Foto dello schermo (con la riga `denoising_live versione ...`),
+doppio clic su **Raccogli risultati** (o `raccogli_risultati.bat`), manda la cartella e le foto.
+Dettagli: GUIDA_COMPLETA; uso del programma: **Guida (F1)**.

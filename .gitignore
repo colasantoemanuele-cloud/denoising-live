@@ -31,3 +31,4 @@ validazione_uscita/
 installa_log.txt
 python_msi_log.txt
 rilevamento_pc.txt
+.venv/

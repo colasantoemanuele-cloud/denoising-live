@@ -12,6 +12,7 @@ legge lo stato; quindi non puo' bloccare l'acquisizione.
 """
 import array
 import collections
+import os
 import threading
 import time
 import traceback
@@ -19,6 +20,7 @@ import traceback
 import queue
 
 from . import compat
+from . import conversione
 from . import filters
 from . import offset
 from . import registro
@@ -27,13 +29,17 @@ from .devices.base import ErroreDispositivo
 from .recorder import Registrazione
 
 FINE = object()
+STORIA_S = 600.0          # storia del grafico in memoria: 10 minuti
 
 
 class BufferGrafico(object):
     """Storico per il grafico: per ogni "secchio" di ~10 ms il minimo e il
-    massimo del grezzo e del filtrato (unita' fisiche).  Thread-safe."""
+    massimo del grezzo e del filtrato (unita' fisiche).  Thread-safe.
 
-    def __init__(self, fs, durata_max_s=620.0, secchio_s=0.01):
+    La memoria e' limitata: si tengono gli ultimi durata_max_s secondi (10
+    minuti + un margine, ~62 000 secchi), i piu' vecchi si scartano."""
+
+    def __init__(self, fs, durata_max_s=STORIA_S + 20.0, secchio_s=0.01):
         self.fs = float(fs)
         self.k = max(1, int(round(secchio_s * self.fs)))
         self.dt_secchio = self.k / self.fs
@@ -78,6 +84,22 @@ class BufferGrafico(object):
                 self.ultimo_filtrato = filtrato[-1]
                 self.ultimo_grezzo = grezzo[-1]
 
+    def primo_disponibile(self):
+        """Numero (dall'inizio) del secchio piu' vecchio ancora in memoria."""
+        with self.lock:
+            return self.contatore - len(self.secchi)
+
+    def intervallo(self, inizio, fine):
+        """Secchi con numero in [inizio, fine) ancora in memoria (per rivedere il passato)."""
+        import itertools
+        with self.lock:
+            primo = self.contatore - len(self.secchi)
+            a = max(inizio, primo) - primo
+            b = min(fine, self.contatore) - primo
+            if b <= a:
+                return []
+            return list(itertools.islice(self.secchi, a, b))
+
     def preleva(self, dal_contatore, max_secchi=None):
         """Secchi prodotti dopo 'dal_contatore'.  Restituisce (contatore, lista)."""
         with self.lock:
@@ -100,13 +122,19 @@ class BufferGrafico(object):
             return c, out
 
 
+def fase_csv(campioni, decimazione):
+    """Indice, nel blocco che inizia al campione 'campioni', del primo campione
+    che va nel filtrato (multiplo della decimazione dall'inizio)."""
+    return (-campioni) % decimazione
+
+
 class Sessione(object):
     """Gestisce dispositivo, elaborazione, registrazione e stato per la GUI."""
 
     def __init__(self, dispositivo, par_filtro, cfg_salvataggio, lpf8_taglio=15.0,
                  lpf8_guadagno=1.0, soglia_saturazione=32700, soglia_picchi_unita=500.0,
                  durata_max_picco_s=0.05, intervallo_scrittura=1.0, spazio_minimo_mb=200,
-                 offset_mv=0.0):
+                 offset_mv=0.0, guadagno=1.0, filtro_visibile=True):
         self.dev = dispositivo
         self.par = par_filtro
         self.cfg = dict(cfg_salvataggio)  # cartella, fs_salvataggio, durata_record_s
@@ -118,7 +146,14 @@ class Sessione(object):
         self.intervallo_scrittura = float(intervallo_scrittura)
         self.spazio_minimo_mb = spazio_minimo_mb
         self.offset_mv = float(offset_mv)
+        self.guadagno = float(guadagno)   # mostrato = letto x guadagno + offset
+        self.filtro_visibile = bool(filtro_visibile)
         self._offset_cont = 0.0           # in conteggi ADC (thread di elaborazione)
+        self._offset_unita = 0.0          # in unita' del canale
+        self._a, self._b = 1.0, 0.0       # mostrato = conteggi x a + b
+        self._ripresa_pendente = False
+        self._media = None                # misura della media per la calibrazione a due punti
+        self.media_risultato = None
         self._troncati = 0                # valori troncati non ancora scritti nel log
         self._t_troncati = 0.0
         self.log = registro.get()
@@ -147,6 +182,7 @@ class Sessione(object):
         self._ultimo_grezzo = 0
         self.errore_fatale = None
         self._reg_pendente = False
+        self._reg_opzioni = {}
         self._marker_pendenti = []
         self.ultima_registrazione = None
 
@@ -181,7 +217,11 @@ class Sessione(object):
             self.log.info("Percorso di calcolo: %s", compat.descrizione_percorso())
             self.log.info("Filtro: %s; filtrato a %.6g Hz (decimazione %d)", self.par.descrizione(),
                           self.fs / self.dec, self.dec)
-            self.log.info("Offset in uso: %s mV", offset.testo(self.offset_mv, True))
+            self.log.info("Offset in uso: %s mV; guadagno in uso: %s", offset.testo(self.offset_mv, True),
+                          offset.testo_guadagno(self.guadagno))
+            for r in conversione.righe_scala(self.cal, (self.cal or {}).get("origini"), self.guadagno,
+                                             self.offset_mv):
+                self.log.info(r)
             self._t_elab = threading.Thread(target=self._ciclo_elaborazione, name="elaborazione")
             self._t_elab.daemon = True
             self._t_acq = threading.Thread(target=self._ciclo_acquisizione, name="acquisizione")
@@ -199,10 +239,30 @@ class Sessione(object):
                 self.log.warning("Errore chiudendo il dispositivo dopo un avvio fallito: %s", e)
             raise
 
-    def avvia_registrazione(self):
+    def avvia_registrazione(self, nome_base=None, cartella=None):
+        """nome_base/cartella: quelli scelti con "Salva con nome" (None = automatico)."""
         if not self.in_corso:
             self.avvia_anteprima()
-        self.comandi.put(("avvia_reg", None))
+        self.comandi.put(("avvia_reg", {"nome_base": nome_base, "cartella": cartella}))
+
+    def pausa(self):
+        self.comandi.put(("pausa", None))
+
+    def riprendi(self):
+        self.comandi.put(("riprendi", None))
+
+    def imposta_vista(self, filtro_visibile):
+        """Filtro ON/OFF a schermo: serve al CSV (colonne mostrato e filtro) e al JSON."""
+        self.comandi.put(("vista", bool(filtro_visibile)))
+
+    def imposta_guadagno(self, g):
+        self.comandi.put(("guadagno", float(g)))
+
+    def misura_media(self, secondi):
+        """Avvia la media del valore letto (grezzo, senza guadagno e offset) per
+        'secondi'; il risultato compare in media_risultato (in unita')."""
+        self.media_risultato = None
+        self.comandi.put(("media", float(secondi)))
 
     def ferma(self, attesa=10.0):
         if not self.in_corso:
@@ -232,6 +292,11 @@ class Sessione(object):
                 self.log.warning(t)
                 self.messaggi.put(("avviso", t))
         self._offset_cont = c
+        conv = self.unita_per_conteggio()
+        self._offset_unita = c * conv
+        # mostrato = ((conteggi - yz) x conv) x guadagno + offset = conteggi x a + b
+        self._a = conv * self.guadagno
+        self._b = self._offset_unita - (self.cal or {}).get("yz", 0.0) * self._a
 
     def _segnala_troncati(self):
         n, self._troncati = self._troncati, 0
@@ -245,13 +310,14 @@ class Sessione(object):
         self.comandi.put(("marker", testo))
 
     def unita_per_conteggio(self):
-        c = self.cal or {"ad": 10.0, "adcmax": 32677, "yg": 0.001}
-        return c["ad"] / (c["adcmax"] * c["yg"])
+        """Unita' per conteggio come WinWCP 5.1.6 (vedi conversione.py)."""
+        return conversione.unita_per_conteggio(self.cal)
 
     def stato(self):
         with self.lock:
             s = dict(self._stato)
         s["in_corso"] = self.in_corso
+        s["ripresa_pendente"] = self._ripresa_pendente
         return s
 
     # ------------------------------------------------------------- thread acq
@@ -348,6 +414,11 @@ class Sessione(object):
                                   arg.descrizione())
                     if self.reg is not None:
                         self.reg.evento_parametri("filtro", prima.come_dict(), arg.come_dict())
+                        try:
+                            rit = " (ritardo %.0f ms)" % (filters.ritardo_gradino(arg, self.fs)[0] * 1000)
+                        except Exception:
+                            rit = ""
+                        self.reg.marker_csv("filtro %s%s" % (arg.descrizione(), rit))
                 elif cmd == "lpf8":
                     taglio, guadagno = arg
                     prima = {"taglio_hz": self.lpf8, "guadagno": self.lpf8_guadagno}
@@ -368,6 +439,45 @@ class Sessione(object):
                                   offset.testo(arg, True))
                     if self.reg is not None:
                         self.reg.cambio_offset(prima, arg, self._offset_cont)
+                        self.reg.marker_csv("offset %s mV" % offset.testo(arg, True))
+                elif cmd == "guadagno":
+                    prima = self.guadagno
+                    self.guadagno = arg
+                    self._calcola_offset()
+                    t = self.campioni / self.fs if self.fs else 0
+                    self.log.info("Cambio guadagno a t=%.3f s: %s -> %s", t, offset.testo_guadagno(prima),
+                                  offset.testo_guadagno(arg))
+                    if self.reg is not None:
+                        self.reg.cambio_guadagno(prima, arg)
+                        self.reg.marker_csv("guadagno %s" % offset.testo_guadagno(arg))
+                elif cmd == "vista":
+                    if arg != self.filtro_visibile:
+                        self.filtro_visibile = arg
+                        stato = "ON" if arg else "OFF"
+                        t = self.campioni / self.fs if self.fs else 0
+                        self.log.info("Cambio vista a t=%.3f s: filtro a schermo %s (%s); si salvano sempre "
+                                      "grezzo e filtrato", t, stato, time.strftime("%d/%m/%Y %H:%M:%S"))
+                        if self.reg is not None:
+                            self.reg.evento_parametri("filtro_a_schermo", {"filtro": "OFF" if arg else "ON"},
+                                                      {"filtro": stato})
+                            self.reg.marker_csv("filtro %s" % stato)
+                elif cmd == "pausa":
+                    self._ripresa_pendente = False
+                    if self.reg is not None and not self.reg.in_pausa:
+                        self._flush()
+                        voce = self.reg.pausa()
+                        self._flush()
+                        self.log.info("PAUSA della registrazione %s a %.3f s (%s): record %s chiuso; "
+                                      "l'acquisizione continua, non si scrive su nessun file",
+                                      self.reg.nome_base, voce["inizio_t_s"], voce["inizio_ora"],
+                                      voce["record_chiuso"])
+                        self.messaggi.put(("info", "Registrazione in pausa"))
+                elif cmd == "riprendi":
+                    if self.reg is not None and self.reg.in_pausa:
+                        # riparte dal prossimo campione multiplo della decimazione
+                        self._ripresa_pendente = True
+                elif cmd == "media":
+                    self._media = {"n": max(1, int(round(arg * self.fs))), "somma": 0.0, "k": 0}
                 elif cmd == "marker":
                     t = self.campioni / self.fs if self.fs else 0
                     if self.reg is not None:
@@ -383,6 +493,7 @@ class Sessione(object):
                     # decimazione, cosi' grezzo e filtrato sono allineati
                     if self.reg is None:
                         self._reg_pendente = True
+                        self._reg_opzioni = arg or {}
             except Exception as e:
                 self.log.error("Comando %s fallito:\n%s", cmd, traceback.format_exc())
                 self.messaggi.put(("errore", "Comando %s fallito: %s" % (cmd, e)))
@@ -390,14 +501,18 @@ class Sessione(object):
     def _avvia_registrazione(self):
         if self.reg is not None:
             return
-        cartella = self.cfg["cartella"]
+        opz = getattr(self, "_reg_opzioni", None) or {}
+        cartella = opz.get("cartella") or self.cfg["cartella"]
         try:
             self.reg = Registrazione(
                 cartella, self.cal, self.fs, self.dec, self.par, self.cfg.get("durata_record_s", 60.0),
                 self.dev.info(), self.lpf8, self.lpf8_guadagno, campione_inizio=self.campioni,
+                nome_base=opz.get("nome_base"),
                 percorso_numpy=compat.descrizione_percorso(),
                 separatore=self.cfg.get("separatore", ","),
-                offset_mv=self.offset_mv, offset_conteggi=self._offset_cont)
+                offset_mv=self.offset_mv, offset_conteggi=self._offset_cont, guadagno=self.guadagno,
+                csv=self.cfg.get("csv"), filtro_visibile=self.filtro_visibile,
+                versione=self.cfg.get("versione", ""))
         except Exception as e:
             self.log.error("Impossibile iniziare la registrazione in %s: %s", cartella, e)
             self.messaggi.put(("errore", "Impossibile iniziare la registrazione in %s:\n%s\n"
@@ -409,11 +524,25 @@ class Sessione(object):
         self.log.info("Registrazione iniziata: %s (record da %.2f s: %d campioni grezzi, "
                       "%d filtrati)", self.reg.nome_base, self.reg.durata_record_effettiva,
                       self.reg.n_raw, self.reg.n_filt)
+        self.log.info("Nome della registrazione: %s (%s) in %s; file: %s, %s, %s%s", self.reg.nome_base,
+                      "scelto con Salva con nome" if self.reg.nome_scelto else "automatico",
+                      self.reg.cartella, os.path.basename(self.reg.percorso_raw),
+                      os.path.basename(self.reg.percorso_filt), os.path.basename(self.reg.percorso_json),
+                      (", " + os.path.basename(self.reg.percorso_csv)) if self.reg.percorso_csv else "")
         for testo in self._marker_pendenti:
             tr, rec = self.reg.marker(testo)
             self.log.info("Marker a %.3f s (record %d): %s", tr, rec, testo)
         self._marker_pendenti = []
         self.messaggi.put(("info", "Registrazione iniziata: %s" % self.reg.nome_base))
+
+    def _riprendi_registrazione(self):
+        if self.reg is None or not self.reg.in_pausa:
+            return
+        voce = self.reg.riprendi()
+        self.log.info("RIPRESA della registrazione %s a %.3f s (%s) dopo %.1f s di pausa: nuovo record %d "
+                      "negli stessi file", self.reg.nome_base, voce["fine_t_s"], voce["fine_ora"],
+                      voce["durata_s"], voce["riprende_dal_record"])
+        self.messaggi.put(("info", "Registrazione ripresa"))
 
     def _chiudi_registrazione(self):
         if self.reg is None:
@@ -457,13 +586,17 @@ class Sessione(object):
     def _elabora_blocco(self, b):
         dati = b.dati
         n = len(dati)
-        if self._reg_pendente and not b.persi:
+        if (self._reg_pendente or self._ripresa_pendente) and not b.persi:
             k = (-self.campioni) % self.dec
             if k < n:
                 if k:
                     self._elabora_campioni(dati[:k])
-                self._reg_pendente = False
-                self._avvia_registrazione()
+                if self._reg_pendente:
+                    self._reg_pendente = False
+                    self._avvia_registrazione()
+                else:
+                    self._ripresa_pendente = False
+                    self._riprendi_registrazione()
                 self._elabora_campioni(dati[k:])
                 return
         if b.persi:
@@ -479,10 +612,12 @@ class Sessione(object):
 
     def _elabora_campioni(self, dati):
         n = len(dati)
-        # 1. grezzo su disco, prima di tutto il resto
-        if self.reg is not None:
+        reg = self.reg
+        scrivi = reg is not None and not reg.in_pausa
+        # 1. grezzo su disco, prima di tutto il resto (in pausa non si scrive nulla)
+        if scrivi:
             try:
-                self.reg.scrivi_grezzo(dati)
+                reg.scrivi_grezzo(dati)
             except Exception:
                 self.log.error("Errore salvando il grezzo:\n%s", traceback.format_exc())
         # 2. filtro
@@ -511,33 +646,58 @@ class Sessione(object):
                               idx / self.fs, durata, "" if tipo != "picco_accettato" else "")
             if len(eventi) > 20:
                 self.log.info("... altri %d eventi di saturazione/picco", len(eventi) - 20)
-            if self.reg is not None:
-                self.reg.saturazione(self.elab.saturati_tot, self.elab.eventi_saturazione,
-                                     [(i, d, t) for i, d, t in eventi])
-        # 3. filtrato su disco
-        if self.reg is not None:
+            if reg is not None:
+                reg.saturazione(self.elab.saturati_tot, self.elab.eventi_saturazione,
+                                [(i, d, t) for i, d, t in eventi])
+        # 3. filtrato su disco (con offset e guadagno; con 1 e 0 identico a prima)
+        if scrivi:
             try:
-                if self._offset_cont:
+                if self._offset_cont or self.guadagno != 1.0:
                     dec, troncati = offset.somma_int16(y, (-self.campioni) % self.dec, self.dec,
-                                                       self._offset_cont)
+                                                       self._offset_cont, self.guadagno,
+                                                       (self.cal or {}).get("yz", 0.0))
                     if troncati:
-                        self.reg.troncamento(troncati)
+                        reg.troncamento(troncati)
                         self._troncati += troncati
                         if time.time() - self._t_troncati >= 5.0:    # al massimo una riga ogni 5 s
                             self._segnala_troncati()
-                self.reg.scrivi_filtrato(dec)
+                reg.scrivi_filtrato(dec)
             except Exception:
                 self.log.error("Errore salvando il filtrato:\n%s", traceback.format_exc())
-        # 4. grafico
+        if hasattr(dati, "tolist"):
+            grezzo_l = dati.tolist()
+        else:
+            grezzo_l = dati
+        a, b = self._a, self._b
+        # 4. CSV "come lo vede l'operatore": una riga per campione del filtrato,
+        #    con il grezzo dello stesso istante
+        if scrivi and reg.csv is not None:
+            try:
+                fs = self.fs
+                t0 = (self.campioni - reg.campione_inizio) / fs
+                on = self.filtro_visibile
+                for j in range(fase_csv(self.campioni, self.dec), n, self.dec):
+                    gr = grezzo_l[j] * a + b
+                    fi = y[j] * a + b
+                    reg.riga_csv(t0 + j / fs, fi if on else gr, gr, fi, on, self.offset_mv, self.guadagno)
+            except Exception:
+                self.log.error("Errore preparando il CSV:\n%s", traceback.format_exc())
+        if reg is not None:
+            reg.avanza(n)
+        # 5. media per la calibrazione a due punti (valore letto, senza correzioni)
+        m = self._media
+        if m is not None:
+            k = min(n, m["n"] - m["k"])
+            m["somma"] += float(sum(grezzo_l[:k]))
+            m["k"] += k
+            if m["k"] >= m["n"]:
+                media = m["somma"] / m["k"]
+                self.media_risultato = (media - (self.cal or {}).get("yz", 0.0)) * self.unita_per_conteggio()
+                self._media = None
+        # 6. grafico
         try:
-            conv = self.unita_per_conteggio()
-            yz = self.cal.get("yz", 0.0) - self._offset_cont
-            if hasattr(dati, "tolist"):
-                grezzo_l = dati.tolist()
-            else:
-                grezzo_l = dati
-            g = [(v - yz) * conv for v in grezzo_l]
-            f = [(v - yz) * conv for v in y]
+            g = [v * a + b for v in grezzo_l]
+            f = [v * a + b for v in y]
             self.grafico.aggiungi(g, f)
         except Exception:
             self.log.error("Errore aggiornando il grafico:\n%s", traceback.format_exc())
@@ -566,6 +726,7 @@ class Sessione(object):
         }
         if self.reg is not None:
             s.update({"file": self.reg.nome_base, "tempo_reg_s": self.reg.t_rel(),
+                      "pausa": self.reg.in_pausa,
                       "record": self.reg.numero_record(), "errori_scrittura": self.reg.n_errori(),
                       "cartella": self.reg.cartella})
         with self.lock:

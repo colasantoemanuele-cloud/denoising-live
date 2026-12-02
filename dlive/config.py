@@ -105,6 +105,15 @@ VOCI = [
      "Ogni quanto si scrive su disco con fsync (s): in caso di crash si\n"
      "perde al massimo questo intervallo."),
 
+    ("salvataggio", "csv", "si", "booleano",
+     "Durante la registrazione scrive anche NOME.csv con il valore che si vede a\n"
+     "schermo (grezzo con il filtro OFF, filtrato con il filtro ON), 125 righe al\n"
+     "secondo, per Excel.  I due .wcp si scrivono comunque."),
+    ("salvataggio", "separatore_csv", "punto_e_virgola", "scelta:punto_e_virgola,virgola,tab",
+     "Separatore delle colonne del CSV: punto_e_virgola per Excel in italiano,\n"
+     "virgola per Excel in inglese, tab."),
+    ("salvataggio", "decimale_csv", "virgola", "scelta:virgola,punto",
+     "Separatore decimale dei numeri del CSV: virgola (Excel in italiano) o punto."),
     ("salvataggio", "separatore_decimale", "auto", "scelta:auto,virgola,punto",
      "Separatore decimale nell'intestazione dei .wcp.  auto = quello delle\n"
      "impostazioni internazionali di Windows, come fa WinWCP (che rilegge\n"
@@ -112,13 +121,26 @@ VOCI = [
      "virgola = come i file esistenti (PC in italiano); punto = PC inglese."),
 
     ("calibrazione", "yg", "0,001", "reale",
-     "Fattore di calibrazione (V per unita'): 0,001 V/mV come nei file\n"
-     "esistenti.  Se il guadagno dell'LPF-8 non e' 1, usare 0,001 x guadagno."),
-    ("calibrazione", "yz", "0", "reale", "Livello di zero (conteggi ADC)."),
+     "Fattore di calibrazione (V per unita', VOLTSPERUNIT di WinWCP): 0,001 V/mV\n"
+     "come nei file esistenti.  La lettura e' quella di WinWCP 5.1.6:\n"
+     "(conteggi - yz) x range_v / (yg x guadagno_canale x 32678).  Con\n"
+     "impostazioni_winwcp = usa questi valori vengono da WinWCP a ogni avvio.\n"
+     "Se il guadagno dell'LPF-8 non e' 1, usare 0,001 x guadagno."),
+    ("calibrazione", "guadagno_canale", "1", "reale",
+     "Guadagno del canale come in WinWCP (amplificatore): 1 senza amplificatore\n"
+     "(WinWCP usa 1 anche se lab interface settings.xml dice altro); con\n"
+     "l'amplificatore 'manuale' viene da amplifier settings.xml."),
+    ("calibrazione", "yz", "0", "reale",
+     "Livello di zero (conteggi ADC): ZEROLEVEL del canale di WinWCP."),
     ("calibrazione", "unita", "mV", "testo", "Unita' di misura."),
     ("calibrazione", "offset_mv", "0", "reale",
-     "Correzione dello zero (mV, da -200 a 200): si somma al segnale mostrato e\n"
-     "al file filtrato; il file grezzo non cambia.  Si regola dalla finestra."),
+     "Correzione facoltativa dello zero (mV, da -200 a 200): mostrato = letto x\n"
+     "guadagno + offset_mv.  Vale per lo schermo, il file filtrato e il CSV; il\n"
+     "file grezzo non cambia.  Si regola dalla finestra (errore fisso)."),
+    ("calibrazione", "guadagno", "1", "reale",
+     "Correzione facoltativa del guadagno (0,5-2; 1 = nessuna correzione), per\n"
+     "un errore proporzionale.  Come offset_mv: schermo, filtrato e CSV, mai il\n"
+     "grezzo.  Si regola dalla finestra (anche con Calibra a due punti)."),
     ("calibrazione", "nome_canale", "AI2", "testo",
      "Nome del canale scritto nei file (max 8 caratteri)."),
 
@@ -132,7 +154,9 @@ VOCI = [
      "Guadagno impostato sull'LPF-8 (1, 2, 5, 10, 20, 50, 100, 200).  Non cambia\n"
      "la scala: se non e' 1, la calibrazione yg va moltiplicata per il guadagno."),
 
-    ("grafico", "finestra_s", "30", "reale", "Finestra temporale iniziale (10, 30, 120, 600 s)."),
+    ("grafico", "finestra_s", "30", "reale",
+     "Durata mostrata all'avvio (2, 5, 10, 30, 60, 120, 300 o 600 s); si cambia\n"
+     "dalla finestra.  Il grafico tiene in memoria gli ultimi 10 minuti."),
     ("grafico", "aggiornamento_hz", "5", "reale",
      "Aggiornamenti del grafico al secondo (2, 5 o 10; si cambia anche dalla finestra).\n"
      "5 = circa 4 % di CPU sul PC di sviluppo; 10 e' piu' fluido ma costa ~7 %."),
@@ -204,6 +228,9 @@ class Configurazione(object):
         self.base = base or os.getcwd()
         self.valori = {}
         self.avvisi = []
+        # da dove vengono i parametri di scala (testo per log e report),
+        # riempito da winwcp_impostazioni.all_avvio; non si salva
+        self.origini = {}
         for sez, k, default, tipo, _ in VOCI:
             self.valori[(sez, k)] = _converti(default, tipo, sez, k)
 
@@ -287,6 +314,12 @@ class Configurazione(object):
         from . import sysinfo
         return sysinfo.separatore_decimale() or ","
 
+    def formato_csv(self):
+        """(separatore delle colonne, separatore decimale) del CSV."""
+        sep = {"punto_e_virgola": ";", "virgola": ",", "tab": "\t"}[self["salvataggio.separatore_csv"]]
+        dec = "," if self["salvataggio.decimale_csv"] == "virgola" else "."
+        return sep, dec
+
     def notch(self):
         testo = self["filtro.notch_hz"].strip()
         if not testo:
@@ -332,10 +365,18 @@ class Configurazione(object):
                           % (self["calibrazione.offset_mv"], offset.LIMITE_MV, offset.LIMITE_MV))
         from . import lpf8
         e8, a8 = lpf8.controlla(self["lpf8.taglio_hz"], fa, self["lpf8.guadagno"],
-                                self["calibrazione.yg"], self["calibrazione.unita"])
+                                self["calibrazione.yg"] * self["calibrazione.guadagno_canale"],
+                                self["calibrazione.unita"])
         avvisi.extend("[lpf8] %s" % m for m in e8 + a8)
         if self["calibrazione.yg"] == 0:
             errori.append("Fattore di calibrazione YG nullo")
+        if self["calibrazione.guadagno_canale"] == 0:
+            errori.append("[calibrazione] guadagno_canale nullo")
+        if not (offset.GUADAGNO_MIN <= self["calibrazione.guadagno"] <= offset.GUADAGNO_MAX):
+            errori.append("[calibrazione] guadagno = %g fuori dall'intervallo %g-%g"
+                          % (self["calibrazione.guadagno"], offset.GUADAGNO_MIN, offset.GUADAGNO_MAX))
+        if self["salvataggio.separatore_csv"] == "virgola" and self["salvataggio.decimale_csv"] == "virgola":
+            errori.append("[salvataggio] separatore_csv e decimale_csv non possono essere entrambi virgola")
         try:
             self.notch()
         except ValueError:

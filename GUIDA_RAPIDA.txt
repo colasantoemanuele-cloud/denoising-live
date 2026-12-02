@@ -1,10 +1,9 @@
 GUIDA RAPIDA: DENOISING_LIVE IN LABORATORIO
 ===========================================
 
-Avviato una volta col Digidata vero: funziona. Prova completa (diagnostica,
-file in WinWCP) da fare. Fai i passi in ordine; dopo ogni passo controlla la
-scritta indicata. Alla fine di ogni passo la finestra nera resta aperta: leggi
-la scritta, poi chiudila.
+Prova completa col Digidata vero: da fare. Fai i passi in ordine; dopo ogni
+passo controlla la scritta indicata. Alla fine di ogni passo la finestra nera
+resta aperta: leggi la scritta, poi chiudila.
 
 A casa, sul PC con internet
 ---------------------------
@@ -23,18 +22,18 @@ In laboratorio, con l'ok del professore
    scrivimi.
 5. A PC spento accendi prima il Digidata, poi il PC. Tieni WinWCP chiuso.
 6. Copia dalla chiavetta nel disco C:\ la cartella che contiene installa.bat:
-   deve diventare C:\denoising-live-main, con installa.bat direttamente
-   dentro.
+   deve diventare C:\denoising-live-main, con installa.bat dentro.
 7. Li' fai doppio clic su installa.bat (2-5 minuti). Deve finire con
    "INSTALLAZIONE COMPLETATA".
-8. Doppio clic sull'icona Diagnostica Digidata (circa 30 secondi). Se chiede
-   "Vuoi usarlo? (S/N)", scrivi S e premi Invio. Alla fine deve dire "ESITO:
-   nessun errore".
+8. Doppio clic sull'icona Diagnostica Digidata (30 secondi). Se chiede "Vuoi
+   usarlo? (S/N)", scrivi S e premi Invio. Alla fine deve dire "ESITO: nessun
+   errore".
 9. Doppio clic sull'icona denoising_live (Digidata), poi premi Avvia
-   anteprima: nel grafico si muove il segnale. Con l'elettrometro a 0 mV
+   anteprima: nel grafico si muove il segnale. Filtro ON/OFF (F2) cambia solo
+   il grafico; si salvano sempre grezzo e filtrato. Con l'elettrometro a 0 mV
    regola Offset (mV) finche' la lettura coincide; poi prova +50 mV: se lo
    scarto resta uguale basta l'offset; se cresce e' il guadagno: scrivimi.
-   Regolalo prima di registrare: farlo durante lascia un gradino nel filtrato.
+   Regolalo prima di registrare (durante lascia un gradino nel filtrato).
 10. Premi Avvia registrazione. Dopo 2 minuti scrivi prova nella casella Marker
     e premi Invio. A 4 minuti premi Ferma e conferma. Fai una foto dello
     schermo, poi chiudi il programma.
@@ -48,6 +47,6 @@ In laboratorio, con l'ok del professore
 Se qualcosa va storto
 ---------------------
 
-Fai una foto dello schermo (si deve leggere la riga "denoising_live versione
-..."), doppio clic su Raccogli risultati (o raccogli_risultati.bat nella
-cartella), manda la cartella e le foto. Per i dettagli: GUIDA_COMPLETA.
+Foto dello schermo (con la riga "denoising_live versione ..."), doppio clic su
+Raccogli risultati (o raccogli_risultati.bat), manda la cartella e le foto.
+Dettagli: GUIDA_COMPLETA; uso del programma: Guida (F1).

@@ -2,7 +2,10 @@
 
 **La versione in una pagina è [GUIDA_RAPIDA.md](GUIDA_RAPIDA.md)** (`GUIDA_RAPIDA.txt`):
 di solito basta quella. Questa guida spiega, passo per passo, come portare denoising_live sul PC del laboratorio
-(Windows XP, senza rete) e fare la prova completa con il Digidata 1322A.
+(Windows XP, senza rete) e fare la prova completa con il Digidata 1322A. **Tutte le
+funzioni del programma** (scale del grafico, passato, pausa, salva con nome, CSV,
+guadagno e calibrazione...) sono spiegate in [GUIDA_UTENTE.md](GUIDA_UTENTE.md)
+(`GUIDA_UTENTE.txt`), che si apre anche dal programma col pulsante **Guida (F1)**.
 
 **Importante: il programma è stato avviato una volta in laboratorio con il Digidata vero e
 funziona, ma la prova completa (diagnostica, apertura dei file in WinWCP) è ancora da
@@ -23,7 +26,7 @@ non vengono toccati.**
 
 **Le finestre nere non si chiudono da sole**: alla fine di ogni script (anche dopo un
 errore) la finestra resta aperta; leggi la scritta, fai una foto se serve, poi chiudila.
-La prima riga dice la versione, per esempio `denoising_live versione 2026-12-01`: deve
+La prima riga dice la versione, per esempio `denoising_live versione 2026-12-02`: deve
 leggersi nelle foto.
 
 ---
@@ -169,8 +172,9 @@ scegliere l'ingresso: lo decide la riga `canale_ingresso` di `C:\denoising_live\
 
 **B8. Avviare il programma.** Doppio clic sull'icona **denoising_live (Digidata)**.
 
-* All'avvio può chiedere "Impostazioni di WinWCP": rispondi **Sì** (usa canale e
-  calibrazione di WinWCP). Altri avvisi: vedi la parte C.
+* All'avvio può chiedere "Impostazioni di WinWCP": rispondi **Sì** (usa canale, scala e
+  zero di WinWCP: la lettura in mV è calcolata con la stessa formula di WinWCP). Altri
+  avvisi: vedi la parte C.
 * Si apre la finestra **denoising_live - DIGIDATA 1322A**.
 
 **B9. Anteprima.** Premi **Avvia anteprima**.
@@ -188,7 +192,7 @@ scegliere l'ingresso: lo decide la riga `canale_ingresso` di `C:\denoising_live\
   casella **Taglio LPF-8 (Hz)** e premi **Applica** accanto.
 * **Filtro ON/OFF a schermo**: pulsante **Filtro: ON** in alto (o tasto **F2**). Con OFF si
   vede solo il grezzo; il filtro continua a lavorare e si salvano sempre entrambi i file. Per
-  mostrare la differenza con la stessa scala: riquadro **Grafico**, **Scala Y fissa**.
+  mostrare la differenza con la stessa scala: riquadro **Grafico**, **Scala Y** **fissa:**.
 * **Offset (mV)** (in alto): con l'elettrometro a 0 mV, regola le frecce (o scrivi il valore e
   premi **Applica**) finché la lettura coincide; poi controlla un secondo valore, per esempio
   +50 mV. Vale per lo schermo e per il file `_filt`; il file `_raw` non cambia mai.
@@ -198,6 +202,11 @@ scegliere l'ingresso: lo decide la riga `canale_ingresso` di `C:\denoising_live\
   problema di guadagno (impostazione dell'LPF-8 o della scala): non correggerlo, segnalamelo.
 * Se il grafico è lento o a scatti: nel riquadro **Grafico**, **Aggiornamento (Hz)**,
   scegli **2**.
+* Le altre funzioni non servono per questa prova; se vuoi provarle: barra sopra il
+  grafico (**+**, **-**, **▲**, **▼**, **Auto** per la scala Y; **Durata**; **◄** per
+  rivedere il passato e **Torna al live (Fine)**), **Pausa (F3)**, **Salva con nome...
+  (Ctrl+S)**, **Guadagno** e **Calibra...**: le spiega la **Guida (F1)**. **Cartella dati...**
+  e **Dimensione** (dell'interfaccia) sono in fondo al pannello a destra.
 
 **B10. Registrazione di 4 minuti con un marker.**
 
@@ -210,7 +219,8 @@ scegliere l'ingresso: lo decide la riga `canale_ingresso` di `C:\denoising_live\
 5. Chiudi denoising_live (la X in alto a destra).
 
 I file sono in `C:\denoising_live\dati_registrati`: `AAMMGG_NNN_raw.wcp`,
-`AAMMGG_NNN_filt.wcp` e `AAMMGG_NNN.json` (AAMMGG è la data del PC, NNN un numero: per
+`AAMMGG_NNN_filt.wcp`, `AAMMGG_NNN.json` e `AAMMGG_NNN.csv` (per Excel: quello che si
+vedeva a schermo) (AAMMGG è la data del PC, NNN un numero: per
 esempio `261124_001_raw.wcp`). Se la data nel nome non è quella di oggi, annotalo:
 l'orologio del PC è sbagliato.
 
@@ -268,7 +278,7 @@ Cosa c'è nella cartella (per sapere cosa cercare se va copiato a mano):
    la diagnostica l'ha cambiato), da `C:\denoising_live`
 2. la cartella `log`
 3. la cartella `dati_registrati`: `AAMMGG_NNN_raw.wcp`, `AAMMGG_NNN_filt.wcp`,
-   `AAMMGG_NNN.json`
+   `AAMMGG_NNN.json`, `AAMMGG_NNN.csv`
 4. i file della diagnostica `diagnostica_AAMMGG_HHMMSS.wcp` e `.csv`
 5. dalla cartella del progetto: `installa_log.txt` e `python_msi_log.txt`
 6. `elenco.txt`: cosa è stato copiato e cosa no

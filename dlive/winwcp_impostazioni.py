@@ -217,12 +217,125 @@ def leggi_xml_interfaccia_testo(testo, origine="(testo)"):
             "range_v": ranges.get(indice, ranges.get(0)), "canali": canali}
 
 
+# Amplificatori (AmpModule.pas di WinWCP 5.1.6): MaxAmplifiers = 4, amNone = 0,
+# amManual = 15, amTriton = 27; il canale ch appartiene all'amplificatore
+# ch div 2 (AmpNumberOfChannel), salvo il Triton (sempre lo 0).
+MAX_AMPLIFICATORI = 4
+AMP_NESSUNO = 0
+AMP_MANUALE = 15
+AMP_TRITON = 27
+
+
+def leggi_xml_amplificatori(percorso):
+    """amplifier settings.xml -> {numero: dict} (vedi AmpModule.LoadFromXMLFile1)."""
+    return leggi_xml_amplificatori_testo(_testo(percorso), percorso)
+
+
+def leggi_xml_amplificatori_testo(testo, origine="(testo)"):
+    """Come leggi_xml_amplificatori, dal testo del file."""
+    testo = testo.replace("\x00", "").strip()
+    radice = ET.fromstring(testo.encode("utf-8") if not testo.lstrip().startswith("<?xml") else
+                           testo.split("?>", 1)[1].encode("utf-8"))
+    nodo = radice if radice.tag.upper() == "AMPLIFIERSETTINGS" else _figlio(radice, "AMPLIFIERSETTINGS")
+    if nodo is None:
+        raise ValueError("manca AMPLIFIERSETTINGS in %s" % origine)
+    amp = {}
+    for a in list(nodo):
+        if a.tag.upper() != "AMPLIFIER":
+            continue
+        n = numero(_txt(a, "NUMBER"))
+        if n is None or not (0 <= int(n) < MAX_AMPLIFICATORI):
+            continue
+        n = int(n)
+        amp[n] = {
+            "numero": n,
+            "tipo": int(numero(_txt(a, "AMPTYPE"), AMP_NESSUNO)),
+            "uscita_primaria": int(numero(_txt(a, "PRIMARYOUTPUTCHANNEL"), 2 * n)),
+            "uscita_secondaria": int(numero(_txt(a, "SECONDARYOUTPUTCHANNEL"), 2 * n + 1)),
+            "primaria_x1": numero(_txt(a, "PRIMARYCHANNELSCALEFACTORX1GAIN"), 1.0),
+            "primaria_scala": numero(_txt(a, "PRIMARYCHANNELSCALEFACTOR"), 1.0),
+            "primaria_unita": _txt(a, "PRIMARYCHANNELUNITS", ""),
+            # AmpModule salva il fattore della secondaria come ...SCALEFACTORX1
+            "secondaria_x1": numero(_txt(a, "SECONDARYCHANNELSCALEFACTORX1GAIN"), 1.0),
+            "secondaria_scala": numero(_txt(a, "SECONDARYCHANNELSCALEFACTORX1"), 1.0),
+            "secondaria_unita": _txt(a, "SECONDARYCHANNELUNITS", ""),
+        }
+    return amp
+
+
+def _non_zero(v):
+    """AmpModule.ForceNonZero."""
+    return 1.0 if not v else v
+
+
+def scala_canale(canale, amplificatori=None):
+    """V/unita', guadagno e unita' che WinWCP 5.1.6 usa durante la registrazione
+    per un canale di lab interface settings.xml, rifacendo
+    REC.UpdateChannelSettings -> Amplifier.GetChannelSettings (AmpModule.pas):
+
+      * nessun amplificatore (o file assente): V/unita' del canale, guadagno 1
+        (il GAIN del file XML viene sovrascritto con 1);
+      * amplificatore manuale: V/unita' = fattore a guadagno 1, guadagno =
+        fattore attuale / fattore a guadagno 1, unita' dell'amplificatore;
+      * amplificatori con telegrafo: dipende dallo strumento; si usa l'ultimo
+        guadagno salvato da WinWCP nel file XML e si avvisa.
+
+    Restituisce dict(vpu, guadagno, unita, origine_vpu, origine_guadagno,
+    origine_unita, avviso)."""
+    ch = canale["numero"]
+    amplificatori = amplificatori or {}
+    file_amp = "amplifier settings.xml"
+    file_int = "lab interface settings.xml"
+    tipo0 = amplificatori.get(0, {}).get("tipo", AMP_NESSUNO)
+    n_amp = 0 if tipo0 == AMP_TRITON else ch // 2
+    a = amplificatori.get(n_amp)
+    tipo = a["tipo"] if a is not None else AMP_NESSUNO
+    vpu, unita = canale["volt_per_unita"], canale["unita"]
+    o_vpu = "%s, Ch.%d VOLTSPERUNIT" % (file_int, ch)
+    o_un = "%s, Ch.%d UNITS" % (file_int, ch)
+    avviso = ""
+    if tipo == AMP_NESSUNO:
+        g = 1.0
+        if a is None:
+            o_g = "nessun amplificatore per Ch.%d (%s): WinWCP usa 1" % (
+                ch, ("senza l'amplificatore %d in %s" % (n_amp + 1, file_amp)) if amplificatori
+                else "%s assente" % file_amp)
+        else:
+            o_g = "%s: amplificatore %d 'nessuno', WinWCP usa 1" % (file_amp, n_amp + 1)
+        if abs((canale.get("guadagno") or 1.0) - 1.0) > 1e-9:
+            o_g += " (il GAIN %s di %s non conta)" % (_g(canale["guadagno"]), file_int)
+    elif tipo == AMP_MANUALE and ch in (a["uscita_primaria"], a["uscita_secondaria"]):
+        quale = "primaria" if ch == a["uscita_primaria"] else "secondaria"
+        x1 = _non_zero(a[quale + "_x1"])
+        vpu = x1
+        g = a[quale + "_scala"] / x1
+        unita = a[quale + "_unita"] or unita
+        o_vpu = "%s: amplificatore %d manuale, uscita %s, fattore a guadagno 1" % (file_amp, n_amp + 1, quale)
+        o_g = "%s: amplificatore %d manuale, fattore %s / fattore a guadagno 1 %s" % (
+            file_amp, n_amp + 1, _g(a[quale + "_scala"]), _g(x1))
+        o_un = "%s: amplificatore %d, uscita %s" % (file_amp, n_amp + 1, quale)
+    else:
+        g = canale.get("guadagno") or 1.0
+        o_g = "%s, Ch.%d GAIN (ultimo valore salvato da WinWCP)" % (file_int, ch)
+        if tipo == AMP_MANUALE:
+            avviso = ("Ch.%d non e' un'uscita dell'amplificatore manuale %d di WinWCP: si usano V/unita' e "
+                      "guadagno di lab interface settings.xml" % (ch, n_amp + 1))
+        else:
+            avviso = ("In WinWCP c'e' un amplificatore (tipo %d) che comunica il guadagno mentre registra: "
+                      "si usa l'ultimo guadagno salvato da WinWCP (%s); se lo si cambia sullo strumento va "
+                      "cambiato anche [calibrazione] guadagno_canale" % (tipo, _g(g)))
+    return {"vpu": vpu, "guadagno": g, "unita": unita or "mV", "origine_vpu": o_vpu,
+            "origine_guadagno": o_g, "origine_unita": o_un, "avviso": avviso}
+
+
 class Impostazioni(object):
     def __init__(self):
         self.percorsi = {}
         self.ini = None
         self.interfaccia = None
+        self.amplificatori = None
         self.errori = []
+        self.origini = {}          # chiave di config.ini -> da dove viene (riempito da proposta)
 
     @property
     def trovate(self):
@@ -252,6 +365,13 @@ class Impostazioni(object):
                 r.append("  Ch.%d '%s' %s: ingresso AI%d, %s V/%s, guadagno %s, zero %d conteggi"
                          % (c["numero"], c["nome"], c["unita"], c["ingresso"], _g(c["volt_per_unita"]),
                             c["unita"], _g(c["guadagno"]), c["zero"]))
+        if self.amplificatori is not None:
+            if not self.amplificatori:
+                r.append("amplifier settings.xml: nessun amplificatore")
+            for n, a in sorted(self.amplificatori.items()):
+                nome = {AMP_NESSUNO: "nessuno", AMP_MANUALE: "manuale"}.get(a["tipo"], "tipo %d" % a["tipo"])
+                r.append("amplificatore %d: %s (uscite Ch.%d e Ch.%d)" % (n + 1, nome, a["uscita_primaria"],
+                                                                        a["uscita_secondaria"]))
         if self.ini:
             ini = self.ini
             dt = numero(ini.get("DT"))
@@ -282,6 +402,12 @@ def leggi(percorsi=None):
     if p:
         try:
             imp.interfaccia = leggi_xml_interfaccia(p)
+        except Exception as e:
+            imp.errori.append("%s: %s" % (p, e))
+    p = imp.percorsi.get("amplifier settings.xml")
+    if p:
+        try:
+            imp.amplificatori = leggi_xml_amplificatori(p)
         except Exception as e:
             imp.errori.append("%s: %s" % (p, e))
     return imp
@@ -332,17 +458,32 @@ def proposta(imp, canale_attuale=2, fs_acquisizione=1000.0):
                                  ", ".join("Ch.%d '%s'=AI%d" % (c["numero"], c["nome"], c["ingresso"])
                                            for c in attivi)))
         if scelto is not None and i["tipo"] == DIGIDATA132X:
+            ch = scelto["numero"]
+            fi = "lab interface settings.xml"
             valori["digidata.canale_ingresso"] = scelto["ingresso"]
-            # YG del file = VOLTSPERUNIT; WinWCP mette il guadagno nel range del
-            # record (AD/GAIN): la scala in unita' e' identica con yg = VPU x GAIN
-            g = scelto["guadagno"] or 1.0
-            valori["calibrazione.yg"] = scelto["volt_per_unita"] * g
-            valori["calibrazione.unita"] = scelto["unita"] or "mV"
+            imp.origini["digidata.canale_ingresso"] = "%s, Ch.%d INPUTNUMBER" % (fi, ch)
+            # scala come REC.UpdateChannelSettings di WinWCP 5.1.6 (amplificatore
+            # compreso); yg = V/unita', guadagno_canale = guadagno di WinWCP
+            s = scala_canale(scelto, imp.amplificatori)
+            valori["calibrazione.yg"] = s["vpu"]
+            valori["calibrazione.guadagno_canale"] = s["guadagno"]
+            valori["calibrazione.unita"] = s["unita"]
             valori["calibrazione.nome_canale"] = (scelto["nome"] or "AI%d" % scelto["ingresso"])[:8]
             valori["calibrazione.yz"] = float(scelto["zero"])
-            if g != 1:
-                note.append("guadagno %s nel canale di WinWCP: incluso in yg (%s x %s)"
-                            % (_g(g), _g(scelto["volt_per_unita"]), _g(g)))
+            # dd1320.pas: un solo range (10 V); SESLabIO limita il range del canale a quello
+            valori["digidata.range_v"] = 10.0
+            imp.origini.update({
+                "calibrazione.yg": s["origine_vpu"], "calibrazione.guadagno_canale": s["origine_guadagno"],
+                "calibrazione.unita": s["origine_unita"], "calibrazione.nome_canale": "%s, Ch.%d NAME" % (fi, ch),
+                "calibrazione.yz": "%s, Ch.%d ZEROLEVEL" % (fi, ch),
+                "digidata.range_v": "dd1320.pas: unico range del Digidata 132x (%s: %s V)"
+                                    % (fi, _g(scelto["range_v"] or i["range_v"]))})
+            if s["avviso"]:
+                avvisi.append(s["avviso"])
+            if s["guadagno"] != 1:
+                note.append("guadagno %s del canale in WinWCP (%s)" % (_g(s["guadagno"]), s["origine_guadagno"]))
+            elif abs((scelto.get("guadagno") or 1.0) - 1.0) > 1e-9:
+                note.append("guadagno 1: %s" % s["origine_guadagno"])
         if i["range_v"] and abs(i["range_v"] - 10.0) > 1e-6 and i["tipo"] == DIGIDATA132X:
             avvisi.append("Range ADC in WinWCP %s V (il Digidata 1322A lavora a 10 V)" % _g(i["range_v"]))
     if imp.ini:
@@ -352,6 +493,7 @@ def proposta(imp, canale_attuale=2, fs_acquisizione=1000.0):
             dec = fs_acquisizione / f
             if abs(dec - round(dec)) < 1e-6 and round(dec) >= 1:
                 valori["salvataggio.frequenza_salvataggio_hz"] = round(f, 6)
+                imp.origini["salvataggio.frequenza_salvataggio_hz"] = "winwcp.ini, DT"
                 note.append("campionamento di WinWCP %s Hz (DT=%s s): usato per il file filtrato"
                             % (_g(f), imp.ini.get("DT")))
             else:
@@ -414,7 +556,9 @@ def all_avvio(cfg, log, chiedi=None, imp=None):
         log.warning("WinWCP: %s", a)
     diff = differenze(cfg, valori)
     modo = cfg["digidata.impostazioni_winwcp"]
+    diversi = dict((k, v) for k, _, v in diff)
     if not diff or modo == "ignora":
+        segna_origini(cfg, imp, valori, diversi, usate=False)
         if diff:
             log.info("WinWCP: valori diversi da config.ini ignorati (impostazioni_winwcp = ignora): %s",
                      ", ".join("%s=%r" % (k, v) for k, _, v in diff))
@@ -431,9 +575,55 @@ def all_avvio(cfg, log, chiedi=None, imp=None):
         si = bool(chiedi(testo)) if chiedi is not None else False
         cfg.imposta("digidata.impostazioni_winwcp", "usa" if si else "ignora")
         if not si:
+            segna_origini(cfg, imp, valori, diversi, usate=False)
             log.info("WinWCP: proposta rifiutata, si usa config.ini")
             return imp, [], avvisi
+    segna_origini(cfg, imp, valori, diversi, usate=True)
     applicate = applica(cfg, valori)
     for k, a, v in applicate:
         log.info("WinWCP: %s %r -> %r", k, a, v)
     return imp, applicate, avvisi
+
+
+# chiave di config.ini -> nome del parametro di scala (conversione.righe_scala)
+PARAMETRI_SCALA = {"digidata.range_v": "range", "calibrazione.yg": "yg",
+                   "calibrazione.guadagno_canale": "guadagno_canale", "calibrazione.yz": "yz",
+                   "calibrazione.unita": "unita"}
+
+
+def scala_per_diagnostica(cfg, canale, fs):
+    """Come all'avvio del programma ma senza domande ne' log: con
+    impostazioni_winwcp = usa mette in cfg (solo in memoria) i parametri di
+    scala di WinWCP; in ogni caso segna in cfg.origini da dove vengono.
+    Restituisce le righe di WinWCP lette (o un messaggio)."""
+    imp = leggi()
+    if not imp.trovate:
+        return imp.righe()
+    valori, _, _ = proposta(imp, canale, fs)
+    diversi = dict((k, v) for k, _, v in differenze(cfg, valori))
+    usate = cfg["digidata.impostazioni_winwcp"] == "usa"
+    segna_origini(cfg, imp, valori, diversi, usate)
+    if usate:
+        for k in PARAMETRI_SCALA:
+            if k in valori:
+                cfg.imposta(k, valori[k])
+    return []
+
+
+def segna_origini(cfg, imp, valori, diversi, usate):
+    """Scrive in cfg.origini da dove vengono i parametri di scala (per log e report)."""
+    origini = getattr(cfg, "origini", None)
+    if origini is None:
+        return
+    for k, nome in PARAMETRI_SCALA.items():
+        if k not in valori:
+            continue
+        sez, chiave = k.split(".")
+        da = imp.origini.get(k, "WinWCP")
+        if usate:
+            origini[nome] = "WinWCP: %s" % da
+        elif k in diversi:
+            origini[nome] = "config.ini [%s] %s; WinWCP direbbe %s (%s), non usato" % (
+                sez, chiave, _g(valori[k]) if isinstance(valori[k], float) else valori[k], da)
+        else:
+            origini[nome] = "config.ini [%s] %s, uguale a WinWCP (%s)" % (sez, chiave, da)

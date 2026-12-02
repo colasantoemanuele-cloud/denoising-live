@@ -14,7 +14,7 @@ set DLIVE_FINESTRA=1
 cmd /k call "%~f0" %*
 exit /b
 :dentro
-echo denoising_live versione 2026-12-01
+echo denoising_live versione 2026-12-02
 setlocal
 cd /d "%~dp0"
 set "PYDIR=C:\Python34"
@@ -47,7 +47,7 @@ echo "Raccogli risultati" e, se c'e', "denoising_live [simulazione]".
 echo.
 echo ==== 2/3 File del programma in C:\denoising_live ====
 for %%d in (dlive dll dati_prova __pycache__) do if exist "%DEST%\%%d" rd /s /q "%DEST%\%%d"
-for %%f in (main.py diagnostica_digidata.py avvia.bat avvia_simulazione.bat diagnostica.bat raccogli_risultati.bat README.md GUIDA_RAPIDA.txt GUIDA_COMPLETA.txt GUIDA_LABORATORIO.txt cartella_installazione.txt python_percorso.txt numpy_verificato.txt config.ini.precedente python_installato_da_denoising_live.txt) do if exist "%DEST%\%%f" del /q "%DEST%\%%f"
+for %%f in (main.py diagnostica_digidata.py avvia.bat avvia_simulazione.bat diagnostica.bat raccogli_risultati.bat README.md GUIDA_RAPIDA.txt GUIDA_COMPLETA.txt GUIDA_UTENTE.txt GUIDA_LABORATORIO.txt cartella_installazione.txt python_percorso.txt numpy_verificato.txt config.ini.precedente python_installato_da_denoising_live.txt) do if exist "%DEST%\%%f" del /q "%DEST%\%%f"
 if exist "%DEST%\dlive" echo ATTENZIONE: non riesco a cancellare C:\denoising_live\dlive: chiudere denoising_live e rilanciare.
 rd "%DEST%" 2>nul
 if exist "%DEST%" echo In C:\denoising_live restano dati e configurazione: cancellarli a mano solo se non servono.

@@ -95,7 +95,7 @@ def main(argv=None):
     if modalita == "digidata":
         from dlive.devices.digidata import Digidata1322Device
         from dlive.devices.base import ErroreDispositivo
-        from dlive import sysinfo, winwcp_impostazioni
+        from dlive import conversione, sysinfo, winwcp_impostazioni
         try:
             _, cambi, avv_wcp = winwcp_impostazioni.all_avvio(
                 cfg, log, chiedi=lambda t: messagebox.askyesno("Impostazioni di WinWCP", t))
@@ -112,9 +112,10 @@ def main(argv=None):
             campioni_buffer=cfg["digidata.campioni_buffer"],
             intervallo_lettura=cfg["digidata.intervallo_lettura_ms"] / 1000.0,
             chunks_per_second=cfg["digidata.chunks_per_second"],
-            calibrazione={"yg": cfg["calibrazione.yg"], "yz": cfg["calibrazione.yz"],
-                          "unita": cfg["calibrazione.unita"], "nome": cfg["calibrazione.nome_canale"],
-                          "ad": cfg["digidata.range_v"], "adcmax": 32677})
+            calibrazione=conversione.calibrazione_da_config(cfg))
+        for r in conversione.righe_scala(dev_digidata.calibrazione(), cfg.origini, cfg["calibrazione.guadagno"],
+                                         cfg["calibrazione.offset_mv"]):
+            log.info(r)
         try:
             if args.finto:                       # solo per le prove: nessuna scheda vera
                 from dlive.devices.dd132x_finto import LibreriaFinta

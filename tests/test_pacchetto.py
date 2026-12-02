@@ -265,7 +265,7 @@ def test_guida_completa_coincide_con_script_e_finestra():
     citati = [
         "Avvia anteprima", "Avvia registrazione", "Ferma", "Aggiungi marker", "Marker:",
         "Aggiornamento (Hz)", "Taglio LPF-8 (Hz)", "Applica", "Filtrato attuale", "Grafico",
-        "Offset (mV)", "Scala Y fissa", "Filtro: %s  (tasto F2)",
+        "Offset (mV)", "Scala Y", "fissa:", "Filtro: %s  (tasto F2)",
         "denoising_live (Digidata)", "Diagnostica Digidata", "Raccogli risultati",
         "denoising_live - %s", "DIGIDATA 1322A", "Persi: %d", "REGISTRAZIONE", "anteprima",
         "Impostazioni di WinWCP", "Scheda occupata", "Driver Digidata", "Campioni persi",

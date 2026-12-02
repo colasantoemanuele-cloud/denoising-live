@@ -274,8 +274,11 @@ def test_winwcp_guadagno_nella_calibrazione(tmp_path):
     xml = _xml([("Vm", "mV", "0.001", "10", 2)])
     imp = WI.leggi(WI.cerca(documenti=[_doc_condivisi(tmp_path, xml=xml)], programmi=[]))
     valori, note, _ = WI.proposta(imp)
-    assert abs(valori["calibrazione.yg"] - 0.01) < 1e-12
-    assert any("guadagno" in n for n in note)
+    # WinWCP 5.1.6 senza amplificatore: REC.UpdateChannelSettings rimette il
+    # guadagno a 1 (AmpModule.GetChannelSettings), il GAIN dell'XML non conta
+    assert valori["calibrazione.yg"] == 0.001
+    assert valori["calibrazione.guadagno_canale"] == 1.0
+    assert any("guadagno 1" in n and "non conta" in n for n in note)
 
 
 def test_winwcp_piu_canali(tmp_path):

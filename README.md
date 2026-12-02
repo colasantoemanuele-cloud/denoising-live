@@ -12,6 +12,9 @@ WinWCP resta lo strumento di analisi.
 > **Ogni passo spiegato, e cosa fare se qualcosa va storto: [GUIDA_COMPLETA.md](GUIDA_COMPLETA.md)**
 > (anche in `GUIDA_COMPLETA.txt` per il Blocco note di Windows XP).
 
+> **Tutte le funzioni del programma, per chi lo usa: [GUIDA_UTENTE.md](GUIDA_UTENTE.md)**
+> (`GUIDA_UTENTE.txt`; si apre dal programma con **Guida (F1)**).
+
 > **Il programma è stato avviato una volta in laboratorio con il Digidata vero e funziona, ma la
 > prova completa (diagnostica, apertura dei file in WinWCP) è ancora da fare**: è quella descritta
 > nelle guide. È validato in simulazione (§ 11), con una DLL finta e con Python 3.4 a 32 bit.
@@ -77,7 +80,7 @@ python main.py --simulazione
 
 Nella finestra:
 
-1. **Sorgente simulazione…**: file, record (0 = tutti in sequenza), canale (−1 = sceglie
+1. **Sorgente…** (solo in simulazione): file, record (0 = tutti in sequenza), canale (−1 = sceglie
    quello col segnale), velocità 1×/5×/20×, salta la coda costante, sovracampiona a
    1000 Hz (stessa catena della modalità Digidata), rumore sintetico (50 / 8,7 / 37,4 Hz,
    banda 25–50 Hz, picchi di saturazione).
@@ -105,7 +108,7 @@ base di 12 punti, pensato per 1920×1080; più grande sugli schermi ad alta riso
 (**200 %** a 3840×2160), **80 %** (10 punti) a 1024×768 e 1280×1024 perché tutto ci stia.
 Il valore **Filtrato attuale** è sempre 3 volte il font di base. Per cambiarla:
 
-* **dalla finestra**: menu a tendina **Dimensione interfaccia** nella barra in alto
+* **dalla finestra**: menu a tendina **Dimensione** in fondo al pannello a destra
   (*Automatica*, 75 %, 100 %, 125 %, 150 %, 175 %, 200 %, 250 %, 300 %). La finestra si
   ridisegna **subito**, anche durante una registrazione (che non viene toccata); la scelta
   è salvata in `config.ini`;
@@ -166,6 +169,7 @@ verifica_pacchetto.bat     controlla la cartella d'installazione (lo chiamano pr
 raccogli_risultati.bat     copia sul Desktop i risultati della prova (icona "Raccogli risultati")
 GUIDA_RAPIDA.md/.txt       la prova in laboratorio in una pagina
 GUIDA_COMPLETA.md/.txt     ogni passo spiegato, problemi e rimedi
+GUIDA_UTENTE.md/.txt       tutte le funzioni del programma (pulsante Guida, F1)
 .gitattributes             nessuna conversione degli a capo (i .bat restano CRLF anche nel ZIP)
 dlive/
   compat.py                numpy sì/no (percorso veloce o Python puro)
@@ -174,12 +178,14 @@ dlive/
   lpf8.py                  filtro analogico LPF-8: valori ammessi, Bypass, rischio di aliasing
   winwcp_impostazioni.py   lettura (solo lettura) di winwcp.ini e lab interface settings.xml
   rilevamento.py           rilevamento sul posto (Windows, diritti, Python, schermo, disco, DLL, WinWCP...)
-  offset.py                correzione dello zero (mV): lettura, conversione, somma con troncamento int16
+  offset.py                offset e guadagno (mostrato = letto x guadagno + offset), calibrazione a due punti
+  conversione.py           conteggi -> mV con la formula di WinWCP 5.1.6 (Single, ADCMAX + 1)
+  csvoperatore.py          CSV "come lo vede l'operatore" (Excel italiano, a blocchi, crash-safe)
   scala.py                 dimensione dell'interfaccia (scala automatica / manuale, font)
   wcpfile.py               lettore/scrittore .wcp (WinWCP V9 / 5.1.6), con e senza numpy
   filters.py               progettazione (bilineare, senza scipy) e filtraggio SOS in tempo reale
   acquisizione.py          Sessione: thread di acquisizione + thread di elaborazione, coda
-  recorder.py              registrazione: _raw.wcp + _filt.wcp + .json
+  recorder.py              registrazione: _raw.wcp + _filt.wcp + .json + .csv, pausa e ripresa
   gui.py                   interfaccia tkinter (Canvas, min/max per pixel)
   sysinfo.py               disco libero, processi (WinWCP aperto?), periferiche SCSI
   devices/base.py          interfaccia astratta Dispositivo
@@ -529,6 +535,32 @@ zero è piatto entro 2 mV), sovraelongazione e ritardo sul gradino, taglio 5 Hz,
   non cambiano. Su un canale non in tensione (V, mV, µV) non si applica e avvisa.
   Per regolarlo: § B9 della guida completa; uno scarto che cresce col valore è un problema di
   guadagno (LPF-8 o scala), che l'offset non corregge.
+
+* **Lettura uguale a WinWCP 5.1.6** (`dlive/conversione.py`, `docs/analisi_sorgenti.md` § H):
+  valore = (conteggi − YZ) × 10 / (V/unità × guadagno × 32678), fattore arrotondato a Single.
+  Prima il programma divideva per `ADCMAX` = 32677 (come la guida e neo): differenza di
+  1/32678 = 0,003 %, invisibile. In più ora segue `REC.UpdateChannelSettings`: senza
+  amplificatore il `GAIN` di `lab interface settings.xml` **non conta** (WinWCP usa 1); con
+  l'amplificatore "manuale" V/unità e guadagno vengono da `amplifier settings.xml`. All'avvio,
+  nella diagnostica (passo 1b) e nel JSON ogni parametro di scala è scritto con la sua origine.
+  I `.wcp` scritti hanno `YG` = V/unità × guadagno (range 10 V): stessa scala.
+* **Guadagno e calibrazione a due punti**: mostrato = letto × `guadagno` + `offset_mv`
+  (`[calibrazione]`, 0,5-2, passo 0,001); come l'offset vale per schermo, filtrato e CSV, mai per
+  il grezzo; con guadagno 1 e offset 0 il filtrato è identico a prima (test). Nell'`ID` del
+  filtrato `guad. iniz. 1,002` se non è 1.
+* **Pausa**: il record in corso si chiude (completato con l'ultimo valore, identificativo
+  `pausa 12,3s`), poi nulla si scrive fino alla ripresa, che riparte su un campione multiplo di 8
+  con un nuovo record negli stessi file; il tempo d'inizio del record nel blocco di analisi è
+  quello vero (pause comprese). Nel JSON: `pause` (inizio, fine, durata, record).
+* **Salva con nome** (Ctrl+S): `nome_raw.wcp`, `nome_filt.wcp`, `nome.json`, `nome.csv`; se
+  uno esiste si propone `nome_2`, `_3`…; i file si creano comunque in modo esclusivo.
+* **CSV** (`[salvataggio] csv`, `separatore_csv`, `decimale_csv`): una riga per campione del
+  filtrato (125 Hz): `tempo_s; mostrato; grezzo; filtrato; filtro; offset_mV; guadagno; marker`.
+  Grezzo e filtrato sono dello **stesso indice di acquisizione** (il campione grezzo su cui cade
+  il campione decimato), come nei due `.wcp` e a schermo: il filtrato è in ritardo del ritardo
+  del filtro (≈ 65 ms predefinito, scritto nell'intestazione). Non si compensa perché il ritardo
+  cambia col taglio scelto dal vivo e i file `.wcp` non lo compensano. Scritto a blocchi ogni
+  `intervallo_scrittura_s` con fsync, cp1252, CR LF.
 
 ### 6.3 Resistenza ai crash e disco poco affidabile
 

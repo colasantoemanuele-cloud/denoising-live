@@ -156,12 +156,16 @@ def _diagnostica_in_copia(tmp_path, risposta, *argomenti):
     esempio = _config_repo().replace(b"\r\n", b"\n")
     esempio = re.sub(br"(?m)^canale_ingresso = \d+$", b"canale_ingresso = 2", esempio)
     (prog / "config.ini").write_bytes(esempio.replace(b"\n", b"\r\n"))
-    r = subprocess.run([sys.executable, str(prog / "diagnostica_digidata.py"), "--finto", "--secondi", "1",
-                        "--uscita", str(tmp_path / "u")] + list(argomenti),
-                       input=risposta.encode("ascii"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       timeout=180, cwd=str(prog))
+    # check_output e non subprocess.run, che in Python 3.4 (PC del laboratorio) non c'e'
+    try:
+        codice, uscita = 0, subprocess.check_output(
+            [sys.executable, str(prog / "diagnostica_digidata.py"), "--finto", "--secondi", "1",
+             "--uscita", str(tmp_path / "u")] + list(argomenti),
+            input=risposta.encode("ascii"), stderr=subprocess.STDOUT, timeout=180, cwd=str(prog))
+    except subprocess.CalledProcessError as e:
+        codice, uscita = e.returncode, e.output
     rep = io.open(str(tmp_path / "u" / "report_diagnostica.txt"), encoding="utf-8", errors="replace").read()
-    return r.returncode, r.stdout.decode("utf-8", "replace"), rep, prog
+    return codice, uscita.decode("utf-8", "replace"), rep, prog
 
 
 def test_diagnostica_domanda_e_risposta_si(tmp_path):

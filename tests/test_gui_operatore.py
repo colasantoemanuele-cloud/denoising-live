@@ -3,6 +3,7 @@
 passato in memoria e "Torna al live", salva con nome, pausa, guida.
 Solo sotto un display virtuale (xvfb-run con DLIVE_DISPLAY_VIRTUALE=1)."""
 import io
+import re
 import os
 import queue
 
@@ -295,23 +296,67 @@ def test_finestra_sta_in_1024x768(finestra):  # noqa: F811
     assert app.canvas.winfo_height() > 350
 
 
-def test_guida_utente_parla_di_tutte_le_funzioni():
+# Ogni pulsante, casella e scritta della finestra (e dei dialoghi) che l'utente usa
+COMANDI_FINESTRA = (
+    # barra in alto
+    "Avvia anteprima", "Avvia registrazione", "Pausa (F3)", "Riprendi (F3)", "Ferma",
+    "Salva con nome... (Ctrl+S)", "Offset (mV)", "Applica", "Azzera offset", "Guadagno", "Calibra...",
+    "Sorgente...", "Marker", "Aggiungi marker", "Guida (F1)",
+    # barra sopra il grafico
+    "Scala Y", "Auto (A)", "Durata", "- (Ctrl -)", "+ (Ctrl +)", "Passato", "Torna al live (Fine)",
+    "PASSATO (non in diretta)",
+    # pannello a destra
+    "Filtrato attuale", "Grezzo attuale", "Filtro digitale", "Tipo", "Ordine", "Taglio (Hz)", "Notch (Hz)",
+    "Filtro analogico LPF-8", "Taglio LPF-8 (Hz)", "Grafico", "Aggiornamento (Hz)", "automatica", "fissa",
+    "min", "max", "Cartella dati...", "Nome automatico", "Dimensione",
+    # barra di stato
+    "fermo", "anteprima", "REGISTRAZIONE", "PAUSA", "Prossimo", "Persi", "Saturazioni", "LPF-8", "numpy",
+    # dialoghi
+    "Misura", "Annulla", "Punto", "Sfoglia...", "Digidata 1322A", "Simulazione",
+)
+# scritte composte nel codice (non letterali) e opzioni dei dialoghi, come le dice la guida
+COMANDI_GUIDA = ("Filtro: ON (tasto F2)", "Impostazioni di WinWCP", "Bypass", "record", "canale",
+                 "velocit", "coda costante", "sovracampiona", "rumore sintetico", "1, 2, 5, 10 Hz",
+                 "▲ (↑)", "▼ (↓)", "◄ (←)", "► (→)")
+
+
+def _guida_utente():
     md = io.open(os.path.join(RADICE, "GUIDA_UTENTE.md"), encoding="utf-8").read()
+    return md, " ".join(md.replace("**", "").replace("`", "").split())
+
+
+def test_guida_utente_parla_di_tutti_i_comandi():
+    md, piano = _guida_utente()
+    sorgenti = "".join(io.open(os.path.join(RADICE, n), encoding="utf-8").read()
+                       for n in ("dlive/gui.py", "main.py"))
+    for testo in COMANDI_FINESTRA:
+        assert testo in sorgenti, "non e' (piu') nella finestra: " + testo
+        assert testo in piano, testo
+    for testo in COMANDI_GUIDA:
+        assert testo in piano, testo
+    for testo in ("_raw.wcp", "_filt.wcp", ".json", ".csv", "Excel", "Blocco note", "WinWCP 5.1.6",
+                  "notch", "picco", "ritardo", "Raccogli risultati", "Diagnostica Digidata"):
+        assert testo in piano, testo
+    # tutte le scorciatoie, nell'elenco in fondo
+    fondo = md.split("## 10. Scorciatoie")[1]
+    for tasto in ("F1", "F2", "F3", "Ctrl+S", "**+**", "**-**", "↑", "↓", "**A**", "Ctrl +", "Ctrl -",
+                  "←", "→", "Fine", "Invio"):
+        assert tasto in fondo, tasto
+
+
+def conta_guida_utente():
+    txt = io.open(os.path.join(RADICE, "GUIDA_UTENTE.txt"), "rb").read().decode("ascii")
+    return {"righe_txt": txt.count("\r\n"), "parole_txt": len(txt.split())}
+
+
+def test_guida_utente_breve():
+    """Breve ma completa: al massimo 150 righe e 1000 parole nel .txt (come le conta wc)."""
+    c = conta_guida_utente()
+    assert c["righe_txt"] <= 150 and c["parole_txt"] <= 1000, c
     txt = io.open(os.path.join(RADICE, "GUIDA_UTENTE.txt"), "rb").read()
-    txt.decode("ascii")
-    assert b"\r\n" in txt and txt.count(b"\n") == txt.count(b"\r\n")
-    for testo in ("Avvia anteprima", "Avvia registrazione", "Pausa (F3)", "Riprendi (F3)", "Ferma",
-                  "Salva con nome... (Ctrl+S)", "Filtro ON/OFF (F2)", "Offset (mV)", "Azzera offset",
-                  "Guadagno", "Calibra...", "Marker:", "Aggiungi marker", "Guida (F1)",
-                  "Sorgente...", "Auto (A)", "Torna al live (Fine)", "Nome automatico",
-                  "Cartella dati...", "Dimensione interfaccia", "Taglio LPF-8", "Notch (Hz)",
-                  "Aggiornamento (Hz)", "Scala Y fissa", "notch", "picco", "0,3 mV", "Excel", "WinWCP",
-                  "_raw.wcp", "_filt.wcp", ".json", ".csv", "32678", "ritardo", "Prossimo file"):
-        assert testo in md, testo
-    from dlive import config
-    sezioni = set(v[0] for v in config.VOCI)
-    for s in sezioni - {"simulazione"}:
-        assert "`[%s]`" % s in md, s
-    for v in config.VOCI:
-        if v[0] in ("calibrazione", "salvataggio", "grafico", "filtro"):
-            assert "`%s`" % v[1] in md, v[1]
+    assert txt.count(b"\n") == txt.count(b"\r\n")
+    md = _guida_utente()[0]
+    titoli = re.findall(r"^## \d+\. (.+)$", md, re.M)
+    assert titoli == ["Avvio", "Barra in alto", "Barra sopra il grafico", "Pannello a destra", "Barra di stato",
+                      "Filtro, notch e picchi", "Offset, guadagno e calibrazione", "File prodotti",
+                      "Problemi comuni", "Scorciatoie"], titoli

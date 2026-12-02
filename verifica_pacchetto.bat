@@ -51,7 +51,7 @@ call :file "raccogli_risultati.bat" 6211
 call :file "README.md" 72745
 call :file "GUIDA_RAPIDA.txt" 2726
 call :file "GUIDA_COMPLETA.txt" 19649
-call :file "GUIDA_UTENTE.txt" 15676
+call :file "GUIDA_UTENTE.txt" 6409
 call :file "config.ini" ""
 call :file "dlive\__init__.py" 0
 call :file "dlive\acquisizione.py" 33627

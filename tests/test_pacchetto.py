@@ -25,7 +25,7 @@ from dlive import pacchetto  # noqa: E402
 
 BAT = ["prepara.bat", "installa.bat", "disinstalla.bat", "diagnostica.bat", "verifica_pacchetto.bat",
        "avvia.bat", "avvia_simulazione.bat", "raccogli_risultati.bat"]
-GUIDE = ["GUIDA_RAPIDA", "GUIDA_COMPLETA"]
+GUIDE = ["GUIDA_RAPIDA", "GUIDA_COMPLETA", "GUIDA_UTENTE"]
 
 
 def _leggi(nome):

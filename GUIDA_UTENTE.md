@@ -8,7 +8,7 @@ Versione `2026-12-02`. Installazione: GUIDA_COMPLETA; prima prova: GUIDA_RAPIDA.
 ## 1. Avvio
 * **Col Digidata**: icona **denoising_live (Digidata)** sul desktop (o `avvia.bat`).
   Prima chiudere WinWCP, AxoScope e Clampex.
-* **Simulazione**, senza scheda: `avvia_simulazione.bat` (riproduce un `.wcp`).
+* **Simulazione**, senza scheda: `avvia_simulazione.bat` (serve un file `.wcp` da riprodurre).
 * Se chiede la modalità: **Digidata 1322A** o **Simulazione**.
 * **Impostazioni di WinWCP** (canale, scala, zero): rispondere **Sì**.
 * Le scelte fatte nella finestra restano salvate.
@@ -92,7 +92,7 @@ Cartella `C:\denoising_live\dati_registrati`; nome automatico o scelto.
 * `ERRORE DI SCRITTURA SU DISCO`: l'acquisizione continua; fermare e cambiare cartella.
 * `Campioni persi`: PC lento; chiudere altri programmi, **Aggiornamento (Hz)** 2.
 * `Offset non applicato`: il canale non è in mV.
-* `troncati`: offset o guadagno troppo grandi; ridurli.
+* `Valori troncati`: offset o guadagno troppo grandi; ridurli.
 * `Nome non valido`: togliere `\ / : * ? < > |` e virgolette.
 * Grafico fermo: si guarda il passato; **Torna al live (Fine)**.
 * Grafico piatto o solo rumore: ingresso sbagliato; rifare la diagnostica.
